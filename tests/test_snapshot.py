@@ -93,6 +93,7 @@ class UpstreamSnapshotTests(unittest.TestCase):
     def tearDown(self):
         pass
 
+    @unittest.skipUnless(sys.platform == "win32", "upstream db.py loads kernel32 on import")
     def test_real_upstream_methods_read_only_synthetic_sqlite(self):
         reader = SnapshotReader(str(self.path))
         ss = reader.sessions(limit=2)
@@ -110,6 +111,7 @@ class UpstreamSnapshotTests(unittest.TestCase):
                          ["contact.db", "message__biz_message_0.db",
                           "message__message_0.db", "session.db"])
 
+    @unittest.skipUnless(sys.platform == "win32", "upstream db.py loads kernel32 on import")
     def test_synthetic_official_message_from_biz_shard(self):
         reader = SnapshotReader(str(self.path))
         result = reader.messages(chat="gh_synthetic_official", limit=2)
@@ -119,6 +121,7 @@ class UpstreamSnapshotTests(unittest.TestCase):
         self.assertEqual(result["messages"][0]["id"],
                          "message__biz_message_0.db:1")
 
+    @unittest.skipUnless(sys.platform == "win32", "upstream db.py loads kernel32 on import")
     def test_keyword_filter_and_no_content_logging(self):
         result = SnapshotReader(str(self.path)).messages(
             chat="filehelper", keyword="second", limit=3)
