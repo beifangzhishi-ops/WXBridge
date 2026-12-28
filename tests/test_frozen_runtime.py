@@ -17,7 +17,7 @@ class FrozenPathsTests(unittest.TestCase):
                          Path(__file__).resolve().parents[1])
 
     def test_frozen_exe_root_and_bundled_source(self):
-        local = Path("C:/fictional-wxbridge-exe-test-root")
+        local = Path.cwd() / "fictional-wxbridge-exe-test-root"
         source = local / "upstream" / "wechatauto" / "db.py"
         synthetic = b"# fictional source"
         digest = hashlib.sha256(synthetic).hexdigest()
@@ -35,7 +35,7 @@ class FrozenPathsTests(unittest.TestCase):
                         local / "other" / "db.py"))
 
     def test_frozen_exe_checkout_uses_existing_state_path(self):
-        root = Path("C:/fictional-wxbridge-checkout-root")
+        root = Path.cwd() / "fictional-wxbridge-checkout-root"
         with patch.dict(os.environ, {"WXBRIDGE_STATE_DIR": ""}):
             with patch.object(sys, "frozen", True, create=True):
                 with patch.object(sys, "executable", str(root / "WXBridge.exe")):

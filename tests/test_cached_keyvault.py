@@ -18,7 +18,8 @@ from wxbridge import cached, keyvault
 
 class InventedDB:
     account = "fictional-account"
-    account_dir = r"C:\Synthetic\WeChat\fictional-account"
+    root = str(Path.cwd() / "Synthetic" / "WeChat")
+    account_dir = os.path.join(root, account)
     _db_files = [("session/session.db", "fictional-session", 8192),
                  ("message/message_0.db", "fictional-message", 8192)]
     _keys = {"session/session.db": b"s" * 32, "message/message_0.db": b"m" * 32}
@@ -91,7 +92,7 @@ class ForbiddenConstructor:
 class CacheBackendTests(unittest.TestCase):
     def setUp(self):
         self.module = types.SimpleNamespace(
-            WeChatDB=ForbiddenConstructor, auto_detect_db_dir=lambda: r"C:\Synthetic\WeChat")
+            WeChatDB=ForbiddenConstructor, auto_detect_db_dir=lambda: InventedDB.root)
         self.stubs = [
             patch.object(cached, "unseal_keys",
                          return_value=(InventedDB.account, keyvault._fingerprint(

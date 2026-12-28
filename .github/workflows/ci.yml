@@ -24,11 +24,9 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Install editable package
         run: python -m pip install -e .
-      - name: Prepare pinned upstream for Windows-only snapshot tests
-        if: runner.os == 'Windows'
+      - name: Prepare pinned upstream for Reader tests
         run: |
-          New-Item -ItemType Directory -Force .vendor | Out-Null
-          git clone https://github.com/fanyuantaier/wechatauto-replica.git .vendor/replica-src
+          git clone --no-checkout --config core.autocrlf=false https://github.com/fanyuantaier/wechatauto-replica.git .vendor/replica-src
           git -C .vendor/replica-src checkout --detach 6e603974bbac3bda93d88bbd6995510ae2547f5c
           python -m pip install ".[snapshot]"
       - name: Unit tests (fabricated data only)
