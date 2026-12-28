@@ -42,7 +42,7 @@ messages or automate the WeChat UI.
 & "C:\Users\Songjx\Documents\ChatGPT\WXBridge\WXBridge.exe" files --chat "狂人" --id "message__message_3.db:602" | Out-String
 & "C:\Users\Songjx\Documents\ChatGPT\WXBridge\WXBridge.exe" moments | Out-String
 & "C:\Users\Songjx\Documents\ChatGPT\WXBridge\WXBridge.exe" moments --interactions | Out-String
-& "C:\Users\Songjx\Documents\ChatGPT\WXBridge\WXBridge.exe" --account "work" chats | Out-String
+& "C:\Users\Songjx\Documents\ChatGPT\WXBridge\WXBridge.exe" --node 6v chats | Out-String
 ```
 
 Commands: `chats`, `messages`, `files`, `moments`. Use `--help` on each for
@@ -55,20 +55,13 @@ File listing returns message IDs and attachment metadata; selecting an ID
 returns a locally verified path for an **already-downloaded** file, which CCM
 can read directly in the reported environment. Nothing is copied or streamed.
 
-## Account routing
+## Machine selection
 
 6v uses the ignored `.state/nodes.json` and `.state/peers/*.token` API
 credentials described in [the HTTP API guide](docs/REMOTE_API.md).
-An optional ignored `.state/accounts.json` defines a default account and
-human-readable aliases:
-
-```json
-{"default":"personal","aliases":{"personal":"wxid_your_real_account","work":"wxid_another_account"}}
-```
-
-The EXE applies the requested or default account filter to each node's
-protected account cache. With no filter each node reads its own account.
-A missing or mismatched cache produces `cached_account_not_found` for that node.
+Each machine has one account. The EXE sends one request to each selected
+machine. The API resolves names and reads data with one Reader, which
+reports the account ID from the database it opened.
 
 By default, JSON on stdout contains `results.6v` and `results.noha` in separate
 entries. Limits and offsets apply per machine. Top-level `status` is `ok`

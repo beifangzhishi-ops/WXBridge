@@ -10,7 +10,7 @@ from unittest.mock import patch
 from wxbridge.api import (API_VERSION, READER_TIMEOUT_SECONDS,
                           ExclusiveHTTPServer, make_handler, run_query, valid_query_args)
 from wxbridge.frontend import main
-from wxbridge.remote import (QUERY_TIMEOUT_SECONDS, RemoteError, query_identity, query_remote)
+from wxbridge.remote import (QUERY_TIMEOUT_SECONDS, RemoteError, query_remote)
 
 
 class TestRemoteApi(unittest.TestCase):
@@ -24,7 +24,8 @@ class TestRemoteApi(unittest.TestCase):
                     sock.bind(("127.0.0.1", port))
 
     def test_only_read_commands(self):
-        self.assertTrue(valid_query_args(["sessions", "--limit", "2"]))
+        for name in ("chats", "messages", "files", "moments"):
+            self.assertTrue(valid_query_args([name, "--limit", "2"]))
         self.assertTrue(valid_query_args(["media-read", "--chat", "fiction"]))
         for args in ([], ["send", "hello"], ["forward"],
                      ["preflight"], ["sessions", ""], "sessions",
@@ -97,21 +98,14 @@ class TestRemoteApi(unittest.TestCase):
                 url="http://100.76.74.124:18763", token="synthetic-test-token")
         self.assertEqual((code, result["node"]), (0, "6v"))
 
-    def test_identity_contract(self):
-        payload = {"protocol": API_VERSION, "accountId": "demo"}
-        with patch("wxbridge.remote._private_config", return_value=("http://100.76.74.124:18763", "demo")), patch(
-                "wxbridge.remote.request.build_opener") as opener:
-            response = opener.return_value.open.return_value.__enter__.return_value
-            response.read.return_value = json.dumps(payload).encode()
-            self.assertEqual(query_identity("6v"), payload)
-            for changes, error in [({"protocol": 1}, "remote_protocol_mismatch"),
-                                   ({"accountId": ""}, "remote_invalid_response"),
-                                   ({"accountId": 1}, "remote_invalid_response")]:
-                response.read.return_value = json.dumps({**payload, **changes}).encode()
-                with self.assertRaisesRegex(RemoteError, error):
-                    query_identity("6v")
+    def test_protocol_mismatch_has_a_specific_error(self):
+        with patch("wxbridge.remote.request.build_opener") as opener:
+            opener.return_value.open.side_effect = urlerror.HTTPError(
+                "http://100.76.74.124:18763/query", 409, "conflict", {}, None)
+            with self.assertRaisesRegex(RemoteError, "remote_protocol_mismatch"):
+                query_remote(["chats"], node="6v", url="http://100.76.74.124:18763", token="test")
 
-    def test_timeout_is_distinct_from_connection_failure_for_both_endpoints(self):
+    def test_timeout_is_distinct_from_connection_failure(self):
         cases = (
             (TimeoutError("timed out"), "remote_timeout"),
             (urlerror.URLError(socket.timeout("timed out")), "remote_timeout"),
@@ -122,13 +116,12 @@ class TestRemoteApi(unittest.TestCase):
                    return_value=("http://100.76.74.124:18763", "synthetic-test-token")):
             with patch("wxbridge.remote.request.build_opener") as opener:
                 for exc, expected in cases:
-                    for operation in ("query", "identity"):
-                        with self.subTest(error=type(exc).__name__, operation=operation):
-                            opener.return_value.open.side_effect = exc
-                            call = (lambda: query_remote(["sessions"], node="6v")
-                                    if operation == "query" else query_identity("6v"))
-                            with self.assertRaisesRegex(RemoteError, "^" + expected + "$"):
-                                call()
+                    with self.subTest(error=type(exc).__name__):
+                        opener.return_value.open.side_effect = exc
+                        with self.assertRaisesRegex(RemoteError, "^" + expected + "$"):
+                            query_remote(["chats"], node="6v")
+                        self.assertEqual(opener.return_value.open.call_count, 1)
+                        opener.reset_mock()
 
     def test_local_reader_deadline_is_not_a_connection_failure(self):
         import subprocess
@@ -143,7 +136,7 @@ class TestRemoteApi(unittest.TestCase):
         self.assertEqual((code, result), (4, {"error": "local_reader_unavailable"}))
 
     def test_new_public_cli_never_opens_local_db(self):
-        with patch("wxbridge.frontend.query_identity", side_effect=RemoteError("remote_unreachable")):
+        with patch("wxbridge.frontend.query_remote", side_effect=RemoteError("remote_unreachable")):
             with patch("wxbridge.cached.open_cached_reader") as reader:
                 with patch("sys.stderr", new_callable=io.StringIO):
                     code = main(["--node", "6v", "chats"])

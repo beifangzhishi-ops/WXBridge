@@ -15,7 +15,7 @@ class RemoteError(ValueError):
     """A sanitized remote transport or protocol failure."""
 
 
-API_VERSION = 2
+API_VERSION = 3
 # A local Reader may legitimately need up to 90 seconds to decrypt and query
 # its scratch databases. The HTTP client must outlive that server-side limit.
 QUERY_TIMEOUT_SECONDS = 105
@@ -75,7 +75,7 @@ def query_remote(argv: list[str], *, node: str = "noha",
             raise ValueError("wrong endpoint")
     except ValueError:
         raise RemoteError("remote_endpoint_not_tailscale") from None
-    body = json.dumps({"args": argv}, separators=(",", ":")).encode("utf-8")
+    body = json.dumps({"args": argv}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
     req = request.Request(
         endpoint + "/query", data=body, method="POST",
         headers={"Content-Type": "application/json",
@@ -89,6 +89,8 @@ def query_remote(argv: list[str], *, node: str = "noha",
         ) as response:
             raw = response.read(4 * 1024 * 1024 + 1)
     except error.HTTPError as exc:
+        if exc.code == 409:
+            raise RemoteError("remote_protocol_mismatch") from None
         raise RemoteError("remote_http_" + str(exc.code)) from None
     except (error.URLError, TimeoutError, OSError) as exc:
         raise _transport_error(exc) from None
@@ -109,54 +111,4 @@ def query_remote(argv: list[str], *, node: str = "noha",
     except (KeyError, TypeError, ValueError, UnicodeError) as exc:
         if isinstance(exc, RemoteError):
             raise
-        raise RemoteError("remote_invalid_response") from None
-
-
-def query_identity(node: str) -> dict:
-    """Read the authenticated, non-secret local account routing signal."""
-    if node not in ("6v", "noha"):
-        raise RemoteError("unknown_remote_node")
-    endpoint, secret = _private_config(node)
-    prefix = "WXBRIDGE_" + node.upper()
-    endpoint = os.environ.get(prefix + "_URL", endpoint).rstrip("/")
-    secret = os.environ.get(prefix + "_TOKEN", secret)
-    if not endpoint.startswith("http://") or not secret:
-        raise RemoteError("remote_api_not_configured")
-    parsed = urlsplit(endpoint)
-    try:
-        host = ipaddress.ip_address(parsed.hostname or "")
-        if (host not in ipaddress.ip_network("100.64.0.0/10")
-                or parsed.username or parsed.password or parsed.path
-                or parsed.query or parsed.fragment):
-            raise ValueError("wrong endpoint")
-    except ValueError:
-        raise RemoteError("remote_endpoint_not_tailscale") from None
-    req = request.Request(
-        endpoint + "/identity", method="GET",
-        headers={"X-WXBridge-Token": secret,
-                 "X-WXBridge-Protocol": str(API_VERSION)},
-    )
-    try:
-        with request.build_opener(request.ProxyHandler({})).open(req, timeout=8) as response:
-            raw = response.read(4097)
-    except error.HTTPError as exc:
-        raise RemoteError("remote_http_" + str(exc.code)) from None
-    except (error.URLError, TimeoutError, OSError) as exc:
-        raise _transport_error(exc) from None
-    if len(raw) > 4096:
-        raise RemoteError("remote_invalid_response")
-    try:
-        result = json.loads(raw.decode("utf-8"))
-        if not isinstance(result, dict):
-            raise ValueError("bad identity")
-        if result.get("protocol") != API_VERSION:
-            raise RemoteError("remote_protocol_mismatch")
-        if ("accountId" not in result
-                or (result["accountId"] is not None and
-                    (not isinstance(result["accountId"], str) or not result["accountId"].strip()))):
-            raise ValueError("bad identity")
-        return result
-    except RemoteError:
-        raise
-    except (ValueError, TypeError, UnicodeError):
         raise RemoteError("remote_invalid_response") from None

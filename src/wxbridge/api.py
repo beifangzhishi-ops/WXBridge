@@ -18,12 +18,11 @@ import sys
 
 from .remote import API_VERSION
 from .runtime import app_root
-from .identity import local_identity
 from .process import NO_CONSOLE_FLAGS
 
 
 ALLOWED_COMMANDS = frozenset((
-    "sessions", "messages", "search", "self", "contacts", "groups",
+    "chats", "messages", "files", "sessions", "search", "self", "contacts", "groups",
     "group-members", "labels", "message-chats", "new-messages",
     "message-storage", "media-status", "media-read",
     "moments", "moment", "moment-interactions", "articles", "file-list",
@@ -35,7 +34,7 @@ READER_TIMEOUT_SECONDS = 90
 def valid_query_args(value: object) -> bool:
     """Only data commands with bounded arguments; never expose UI commands."""
     return (isinstance(value, list) and 1 <= len(value) <= 32
-            and all(isinstance(v, str) and 0 < len(v) <= 300 for v in value)
+            and all(isinstance(v, str) and 0 < len(v) <= 300 and "\x00" not in v for v in value)
             and value[0] in ALLOWED_COMMANDS)
 
 
@@ -86,9 +85,6 @@ def make_handler(secret: str):
         def do_GET(self):
             if not self.authorized():
                 return self.reply(401, {"error": "unauthorized"})
-            if self.path == "/identity":
-                return self.reply(200, {"service": "WXBridge", "protocol": API_VERSION,
-                                        **local_identity()})
             if self.path != "/status":
                 return self.reply(404, {"error": "not_found"})
             return self.reply(200, {

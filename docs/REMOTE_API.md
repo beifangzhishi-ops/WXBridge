@@ -28,13 +28,13 @@ plaintext databases or private chat data across machines.
 ## Endpoints
 
 - Authenticated `GET /status` reports the node, protocol and API readiness.
-- Authenticated `GET /identity` reports the cached `accountId` (null when unavailable).
-- Authenticated `POST /query`: JSON `{"args":["sessions","--limit","20"]}`;
+- Authenticated `POST /query`: JSON `{"args":["chats","--limit","20"]}`;
   only allowlisted, bounded read commands are accepted and locally executed.
 
-Clients must supply `X-WXBridge-Token` and use `X-WXBridge-Protocol: 2`
-for `POST /query`. The EXE calls `/identity` and then `/query` independently
-on each matching node. With `--node` only that API is contacted.
+Clients supply `X-WXBridge-Token` and `X-WXBridge-Protocol: 3` for
+`POST /query`. The EXE sends one complete command per selected machine.
+The local worker opens one Reader for name resolution, data lookup and
+the returned `account_id`. Each node uses its own single cached account.
 Even for 6v, the EXE uses HTTP, never direct database access.
 
 The API spawns `python -m wxbridge.local_ops` for each authorized query.

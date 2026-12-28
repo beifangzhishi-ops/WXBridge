@@ -17,12 +17,11 @@ WXBridge.exe files --chat "狂人" --id "message__message_3.db:602"
 WXBridge.exe moments                          # 最近 20 条朋友圈
 WXBridge.exe moments --interactions           # 朋友圈互动
 WXBridge.exe --node noha chats                # 只读 noha 上的数据
-WXBridge.exe --account work chats             # 指定账号（可配置别名）
 ```
 
 不会自动下载文件；`files --id` 返回已下载文件的本机路径，交给 CCM
 在返回的 `environment_id` 对应的电脑上读取。`chats`、`messages`、
-`files`、`moments` 的 `--limit` 都有默认值，并可用 `--offset` 继续查找。
+`files`、`moments` 的 `--limit` 都有默认值，后三个命令支持 `--offset` 分页。
 按昵称查找优先精确匹配；只有模糊搜索结果唯一时才自动解析，重名或多结果会报错。
 
 ## 账号和机器
@@ -33,8 +32,8 @@ WXBridge.exe --account work chats             # 指定账号（可配置别名�
 两端失败时为 `failed`，退出码均为 4。标准输出保留成功结果和各端错误。
 
 在命令前加 `--node 6v` 或 `--node noha` 时只查指定电脑，直接返回该机数据。
-`--account` 或 6v 的 `.state/accounts.json` 中配置的默认账号用于过滤各端缓存。
-未指定账号且无默认账号时，各端读取自己的缓存账号。微信关闭时也可查本机历史。
+每台电脑只使用一个账号。EXE 向每台目标电脑发一次请求，该机在同一个
+Reader 中完成名称匹配和数据查询，`account_id` 来自实际读取的数据库。
 
 配置、部署与安全说明见 [REMOTE_API.md](REMOTE_API.md)、
 [EXE_BUILD.md](EXE_BUILD.md) 和根目录 [README.md](../README.md)。
