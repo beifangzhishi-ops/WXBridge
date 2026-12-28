@@ -90,12 +90,26 @@ class TestRemoteApi(unittest.TestCase):
                     pass
 
                 def read(self, _):
-                    return b'{"protocol":1,"exitCode":0,"data":{"node":"6v"}}'
+                    return json.dumps({"protocol": API_VERSION, "exitCode": 0, "data": {"node": "6v"}}).encode()
             opener.return_value.open.return_value = FakeResponse()
             code, result = query_remote(
                 ["self"], node="6v",
                 url="http://100.76.74.124:18763", token="synthetic-test-token")
         self.assertEqual((code, result["node"]), (0, "6v"))
+
+    def test_identity_contract(self):
+        payload = {"protocol": API_VERSION, "accountId": "demo"}
+        with patch("wxbridge.remote._private_config", return_value=("http://100.76.74.124:18763", "demo")), patch(
+                "wxbridge.remote.request.build_opener") as opener:
+            response = opener.return_value.open.return_value.__enter__.return_value
+            response.read.return_value = json.dumps(payload).encode()
+            self.assertEqual(query_identity("6v"), payload)
+            for changes, error in [({"protocol": 1}, "remote_protocol_mismatch"),
+                                   ({"accountId": ""}, "remote_invalid_response"),
+                                   ({"accountId": 1}, "remote_invalid_response")]:
+                response.read.return_value = json.dumps({**payload, **changes}).encode()
+                with self.assertRaisesRegex(RemoteError, error):
+                    query_identity("6v")
 
     def test_timeout_is_distinct_from_connection_failure_for_both_endpoints(self):
         cases = (
@@ -132,7 +146,7 @@ class TestRemoteApi(unittest.TestCase):
         with patch("wxbridge.frontend.query_identity", side_effect=RemoteError("remote_unreachable")):
             with patch("wxbridge.cached.open_cached_reader") as reader:
                 with patch("sys.stderr", new_callable=io.StringIO):
-                    code = main(["chats"])
+                    code = main(["--node", "6v", "chats"])
         self.assertEqual(code, 4)
         reader.assert_not_called()
 

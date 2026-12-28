@@ -16,6 +16,7 @@ WXBridge.exe files --chat "狂人"              # 最近 20 个附件元数据
 WXBridge.exe files --chat "狂人" --id "message__message_3.db:602"
 WXBridge.exe moments                          # 最近 20 条朋友圈
 WXBridge.exe moments --interactions           # 朋友圈互动
+WXBridge.exe --node noha chats                # 只读 noha 上的数据
 WXBridge.exe --account work chats             # 指定账号（可配置别名）
 ```
 
@@ -26,14 +27,14 @@ WXBridge.exe --account work chats             # 指定账号（可配置别名�
 
 ## 账号和机器
 
-EXE 会联系两端 API 取得账号候选信息，自动选择目标环境，不提供
-`--node`、`--env` 或 `--environment` 参数。默认账号及别名可写在
-6v 的 `.state/accounts.json` 中，格式见根目录 README。
+默认并行查询两台电脑，分别返回 `results.6v` 和 `results.noha`。
+每台电脑独立应用条数和分页参数，`environment_id` 标明数据来源。
+两端成功时 `status` 为 `ok`，退出码为 0。一端失败时为 `partial`，
+两端失败时为 `failed`，退出码均为 4。标准输出保留成功结果和各端错误。
 
-重要限制：依据微信进程、本机 DPAPI 缓存所属账号、只读窗口大小识别
-主窗口/扫码登录窗口，推断“候选账号”，并**不能严格证明微信已登录**。
-登录状态只有 `online` 和 `offline`：没有主窗口的明确证据（包括登录页、隐藏窗口、状态含糊）一律判为 `offline`，不会再返回 `unknown`。API 不可达作为通信错误单独处理；另一台机器已明确在线时允许继续路由，两台都明确在线则报冲突。输出仍会标记
-`loginVerified:false`。两端都确认同一账号在线时直接报冲突；仅一端确认在线时可以使用该端，另一端 API 不可达也不再直接阻断查询。
+在命令前加 `--node 6v` 或 `--node noha` 时只查指定电脑，直接返回该机数据。
+`--account` 或 6v 的 `.state/accounts.json` 中配置的默认账号用于过滤各端缓存。
+未指定账号且无默认账号时，各端读取自己的缓存账号。微信关闭时也可查本机历史。
 
 配置、部署与安全说明见 [REMOTE_API.md](REMOTE_API.md)、
 [EXE_BUILD.md](EXE_BUILD.md) 和根目录 [README.md](../README.md)。

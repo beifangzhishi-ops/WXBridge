@@ -94,7 +94,7 @@ def make_handler(secret: str):
             return self.reply(200, {
                 "service": "WXBridge", "protocol": API_VERSION,
                 "node": os.environ.get("WXBRIDGE_NODE_ID", "unknown"),
-                "apiReady": True, "wechatLogin": "unknown",
+                "apiReady": True,
                 "readerReady": "not_checked",
             })
 

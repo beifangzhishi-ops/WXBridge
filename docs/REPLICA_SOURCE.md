@@ -163,4 +163,3 @@ The upstream message query merges sharded databases. WXBridge does not synthesiz
 2. Explicitly agree to any process-memory key access and the local key/data cache policy.
 3. Confirm compatibility with the exact WeChat version (6v had 4.1.15.56 at review time; upstream reports testing 4.1.15.53).
 4. Query only an explicitly named test conversation; confirm sender, timestamps, ordering, and incomplete-history labeling against locally observed messages.
-5. Publish nothing externally until a reliable, auditable read-only path is established.

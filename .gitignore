@@ -6,6 +6,7 @@ __pycache__/
 !.env.example
 .state/
 .cache/
+/wxbridge-cached-*/
 data/
 *.pyc
 *.db

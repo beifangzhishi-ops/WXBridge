@@ -15,7 +15,7 @@ class RemoteError(ValueError):
     """A sanitized remote transport or protocol failure."""
 
 
-API_VERSION = 1
+API_VERSION = 2
 # A local Reader may legitimately need up to 90 seconds to decrypt and query
 # its scratch databases. The HTTP client must outlive that server-side limit.
 QUERY_TIMEOUT_SECONDS = 105
@@ -96,6 +96,8 @@ def query_remote(argv: list[str], *, node: str = "noha",
         raise RemoteError("remote_response_too_large")
     try:
         result = json.loads(raw.decode("utf-8"))
+        if not isinstance(result, dict):
+            raise ValueError("bad response")
         if result.get("protocol") != API_VERSION:
             raise RemoteError("remote_protocol_mismatch")
         code = result["exitCode"]
@@ -145,12 +147,16 @@ def query_identity(node: str) -> dict:
         raise RemoteError("remote_invalid_response")
     try:
         result = json.loads(raw.decode("utf-8"))
-        if (result.get("protocol") != API_VERSION
-                or result.get("state") not in ("online", "offline")
-                or result.get("loginVerified") is not False
-                or not isinstance(result.get("accountId"), (str, type(None)))
-                or (result.get("state") == "online" and not result.get("accountId"))):
+        if not isinstance(result, dict):
+            raise ValueError("bad identity")
+        if result.get("protocol") != API_VERSION:
+            raise RemoteError("remote_protocol_mismatch")
+        if ("accountId" not in result
+                or (result["accountId"] is not None and
+                    (not isinstance(result["accountId"], str) or not result["accountId"].strip()))):
             raise ValueError("bad identity")
         return result
+    except RemoteError:
+        raise
     except (ValueError, TypeError, UnicodeError):
         raise RemoteError("remote_invalid_response") from None

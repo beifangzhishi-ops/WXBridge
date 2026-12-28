@@ -27,23 +27,14 @@ plaintext databases or private chat data across machines.
 
 ## Endpoints
 
-- Authenticated `GET /status`: compatibility status; no claim about login.
-- Authenticated `GET /identity`: `state=online|offline` only,
-  `accountId`, `process`, `windowState` and `loginVerified:false`. Uses
-  read-only WeChat window geometry for both visible and tray-hidden large
-  main windows, with visible small login dialogs taking precedence over
-  hidden main windows, in addition to the local protected account vault.
-  Missing/ambiguous main windows report `offline`, never a third status.
-  Unreachable APIs remain separate communication errors, not login statuses.
-  A single confirmed `online` account can route when the peer is unreachable;
-  two reachable nodes both reporting that account `online` cause a conflict.
-  This remains a local heuristic, **not proof** of server-side login state.
+- Authenticated `GET /status` reports the node, protocol and API readiness.
+- Authenticated `GET /identity` reports the cached `accountId` (null when unavailable).
 - Authenticated `POST /query`: JSON `{"args":["sessions","--limit","20"]}`;
   only allowlisted, bounded read commands are accepted and locally executed.
 
-Clients must supply `X-WXBridge-Token`; `POST /query` also requires
-`X-WXBridge-Protocol: 1`. The public EXE uses the private peer credentials
-to call `/identity` on both nodes and `/query` on the single chosen node.
+Clients must supply `X-WXBridge-Token` and use `X-WXBridge-Protocol: 2`
+for `POST /query`. The EXE calls `/identity` and then `/query` independently
+on each matching node. With `--node` only that API is contacted.
 Even for 6v, the EXE uses HTTP, never direct database access.
 
 The API spawns `python -m wxbridge.local_ops` for each authorized query.

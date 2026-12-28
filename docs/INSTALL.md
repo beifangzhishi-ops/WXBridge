@@ -1,7 +1,6 @@
 # Windows installation and deployment
 
-WXBridge is an alpha-stage, third-party Windows WeChat reader. The GitHub
-repository is private at present, but the source is maintained as if public.
+WXBridge is an alpha-stage, third-party Windows WeChat reader.
 
 ## 6v: CLI entrypoint
 
@@ -20,10 +19,10 @@ distributed through GitHub.
 
 ## noha: Python source and API host (not a second EXE)
 
-Clone the private repository with an authenticated GitHub account:
+Clone the repository:
 
 ```powershell
-gh repo clone OWNER/WXBridge "C:\path\to\WXBridge"
+gh repo clone beifangzhishi-ops/WXBridge "C:\path\to\WXBridge"
 cd "C:\path\to\WXBridge"
 uv venv .venv --python 3.12
 $env:UV_CACHE_DIR = Join-Path (Get-Location) ".venv\uv-cache"
@@ -32,7 +31,7 @@ $env:PYTHONPATH = Join-Path (Get-Location) "src"
 .\.venv\Scripts\python.exe -m wxbridge --help
 ```
 
-Replace OWNER with the GitHub username. The `uv` CLI must be installed.
+The `uv` CLI must be installed.
 This install intentionally avoids the optional UI/sending dependencies.
 That is a **source frontend help** smoke test,
 not yet a test of chat reading or network API access. The upstream repository
@@ -40,7 +39,7 @@ at the exact PIN described in REPLICA_SOURCE.md must also be provisioned for
 real DB reads. The Python HTTP API is implemented in `wxbridge.api`; see
 `REMOTE_API.md` for token setup and Tailscale-only startup. It cannot read
 noha's chats until the local upstream core and noha-specific key vault work.
-The 6v EXE must be rebuilt to route automatically via both API identities.
+Rebuild the 6v EXE after changes to the client or protocol.
 Both computers run the identical read-only Python API service, with
 independent tokens and the same protocol; see `tools/run_api.ps1`.
 

@@ -67,7 +67,10 @@ class ReadOnlyGateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         for name in ("chats", "messages", "files", "moments"):
             self.assertIn("    " + name + " ", result.stdout)
-        self.assertNotIn("--node", result.stdout)
+        self.assertIn("--node {6v,noha}", result.stdout)
+        invalid = self._run("wxbridge", "--node", "other", "chats")
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("invalid choice", invalid.stderr)
 
 
 if __name__ == "__main__":

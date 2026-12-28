@@ -59,14 +59,10 @@ bundle changes.
 ```
 
 The first invocation prints help and exits successfully without querying
-WeChat; the second routes to the unique positively identified online
-account, and returns JSON. If no account can be identified, it returns an
-explicit error instead of guessing. A Windows GUI-subsystem PE executable
-has subsystem value `2`; this is independent of whether it can produce
-stdout through inherited handles.
+WeChat. The second returns separate `results.6v` and `results.noha`
+entries with data or errors. For an explicit source, insert
+`--node 6v` or `--node noha` before `chats`. Verify PE subsystem value
+`2` and API protocol `2` on both hosts.
 
-The executable is always a client. It cannot verify a WeChat login against
-Tencent's servers. The two API hosts use local read-only window evidence,
-including a tray-hidden main window, plus the protected account vault.
 See `docs/REMOTE_API.md` for authenticated node setup and supervisor
 deployment.

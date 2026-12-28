@@ -1,7 +1,7 @@
 # WXBridge
 
 Read-only Windows WeChat data bridge for CCM and Codex. WXBridge does not send
-messages or automate the WeChat UI. Private development project.
+messages or automate the WeChat UI.
 
 ## Architecture
 
@@ -11,9 +11,8 @@ messages or automate the WeChat UI. Private development project.
   PowerShell callers must use a pipeline, such as `| Out-String`, so the
   shell waits for the GUI-subsystem executable and captures its JSON.
 - **noha:** the same Python HTTP API and local Reader; **no EXE required**.
-- The EXE chooses the requested/default WeChat account, checks both API
-  identities, then sends the read request to the chosen API — even when the
-  selected machine is 6v.
+- The EXE queries both nodes in parallel by default. Use `--node 6v` or
+  `--node noha` before the command to contact just one machine.
 - Each API starts a short-lived internal `wxbridge.local_ops` Python worker,
   which calls the cached-key Reader on *that machine only*. The old WXBridge
   19-command user CLI has been removed; the original pinned upstream CLI is
@@ -47,8 +46,8 @@ messages or automate the WeChat UI. Private development project.
 ```
 
 Commands: `chats`, `messages`, `files`, `moments`. Use `--help` on each for
-filters and pagination. No machine selection option. Output is JSON with
-`environment_id` (`DESKTOP-KFL6V1F` or `noha`) and `account_id`.
+filters and pagination. Each successful result includes `environment_id`
+(`DESKTOP-KFL6V1F` or `noha`) and `account_id`.
 Conversation lookup prefers exact names and IDs, then permits a unique
 partial-name match. Ambiguous names return an error instead of guessing.
 
@@ -67,23 +66,21 @@ human-readable aliases:
 {"default":"personal","aliases":{"personal":"wxid_your_real_account","work":"wxid_another_account"}}
 ```
 
-The IDs above are placeholders, not real account values. With no configured
-default, exactly one account marked online can be selected implicitly. If the
-same account is reported online on both machines, the EXE fails instead of
-guessing. An unreachable API is not considered evidence of an online account:
-the EXE can use the other machine if it is positively identified. If neither
-machine can be identified as online, it fails with a clear error.
+The EXE applies the requested or default account filter to each node's
+protected account cache. With no filter each node reads its own account.
+A missing or mismatched cache produces `cached_account_not_found` for that node.
 
-**Login limitation:** the API's authenticated `/identity` endpoint checks for
-the WeChat process, main-window geometry (including tray-hidden windows),
-absence of a visible login dialog, and the account attached to the local
-protected key vault. This uses read-only Windows window metadata, never
-clicks or reads process memory. An ambiguous or login-only window state
-counts as offline. Login state has **only `online` and `offline`**, but the
-positive signal is still a local window heuristic, **not proof of server-side login**;
-responses explicitly carry `loginVerified:false`. No WeChat process memory,
-UI automation, key extraction, or state change is used. Successful message
-reads still depend on current locally available database and matching keys.
+By default, JSON on stdout contains `results.6v` and `results.noha` in separate
+entries. Limits and offsets apply per machine. Top-level `status` is `ok`
+(exit 0), `partial` or `failed` (exit 4). Inspect each entry's `error` on
+failure. A partial response retains the successful machine's data.
+
+```powershell
+& "C:\Users\Songjx\Documents\ChatGPT\WXBridge\WXBridge.exe" --node noha chats --limit 2 | Out-String
+```
+
+With `--node`, the selected machine returns a single result on stdout or an
+error on stderr. Queries use local databases even when WeChat is closed.
 
 ## Reader and source safety
 

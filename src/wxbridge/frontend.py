@@ -7,6 +7,7 @@ opens a WeChat database or searches the desktop itself.
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import sys
@@ -49,10 +50,11 @@ def _offset(value: str) -> int:
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog="WXBridge.exe", description="Read-only WeChat queries via the online account's API."
+        prog="WXBridge.exe", description="Read-only WeChat queries from a local account database."
     )
     p.add_argument("--account", type=_bounded,
                    help="Account ID or alias from .state/accounts.json; default: configured account")
+    p.add_argument("--node", choices=ENVIRONMENTS, help="Query this machine only (default: both independently)")
     commands = p.add_subparsers(dest="command")
     chats = commands.add_parser("chats", help="Recent conversations or find a contact/group")
     chats.add_argument("--keyword", type=_bounded)
@@ -96,7 +98,7 @@ def _config() -> dict:
     return value
 
 
-def select_node(requested: str | None) -> tuple[str, str]:
+def requested_account(requested: str | None) -> str | None:
     cfg = _config()
     aliases = cfg.get("aliases", {})
     if not isinstance(aliases, dict) or any(
@@ -107,31 +109,7 @@ def select_node(requested: str | None) -> tuple[str, str]:
     chosen = requested if requested is not None else cfg.get("default")
     if chosen is not None and not isinstance(chosen, str):
         raise FrontendError("invalid_accounts_config")
-    account_id = aliases.get(chosen, chosen) if chosen else None
-    results = {}
-    failures = {}
-    for node in ENVIRONMENTS:
-        try:
-            results[node] = query_identity(node)
-        except RemoteError as exc:
-            failures[node] = str(exc)
-    # Login state has exactly two values. If an API is unreachable, that
-    # machine has no *confirmed* online login; continue only when a unique
-    # positively identified node is available. Keep API faults distinct from
-    # a confirmed local logout in diagnostics.
-    candidates = [(node, data["accountId"]) for node, data in results.items()
-                  if data["state"] == "online" and data.get("accountId")]
-    if account_id:
-        candidates = [(node, ident) for node, ident in candidates if ident == account_id]
-    elif len({ident for _, ident in candidates}) > 1:
-        raise FrontendError("multiple_accounts_select_with_--account")
-    if len(candidates) > 1:
-        raise FrontendError("account_present_on_multiple_environments")
-    if not candidates:
-        if failures:
-            raise FrontendError("environment_status_unavailable:" + ",".join(sorted(failures)))
-        raise FrontendError("account_not_found_on_running_wechat")
-    return candidates[0]
+    return aliases.get(chosen, chosen) if chosen else None
 
 
 def _query(node: str, command: str, *args: str) -> dict:
@@ -262,6 +240,21 @@ def _dispatch(node: str, args) -> dict:
     raise FrontendError("unsupported_command")
 
 
+def _read_node(node: str, account: str | None, args) -> dict:
+    ident = query_identity(node)["accountId"]
+    if not ident or (account and ident != account):
+        raise FrontendError("cached_account_not_found")
+    data = _dispatch(node, args)
+    return {**data, "environment_id": ENVIRONMENTS[node], "account_id": ident}
+
+
+def _node_result(node: str, account: str | None, args) -> dict:
+    try:
+        return _read_node(node, account, args)
+    except (FrontendError, RemoteError) as exc:
+        return {"environment_id": ENVIRONMENTS[node], "error": str(exc)}
+
+
 def main(argv=None) -> int:
     p = parser()
     args = p.parse_args(argv)
@@ -269,15 +262,20 @@ def main(argv=None) -> int:
         p.print_help()
         return 0
     try:
-        node, account_id = select_node(args.account)
-        data = _dispatch(node, args)
-        # Routing metadata is set only at the EXE boundary, never accepted
-        # as a caller-provided field or read from the remote response.
-        data["environment_id"] = ENVIRONMENTS[node]
-        data["account_id"] = account_id
-        data["loginVerified"] = False
+        account = requested_account(args.account)
+        failures = 0
+        if args.node:
+            data = _read_node(args.node, account, args)
+        else:
+            with ThreadPoolExecutor(max_workers=len(ENVIRONMENTS)) as pool:
+                futures = {node: pool.submit(_node_result, node, account, args)
+                           for node in ENVIRONMENTS}
+                results = {node: future.result() for node, future in futures.items()}
+            failures = sum("error" in item for item in results.values())
+            status = "ok" if not failures else "failed" if failures == len(results) else "partial"
+            data = {"status": status, "results": results}
         print(json.dumps(data, ensure_ascii=True, separators=(",", ":")))
-        return 0
+        return 4 if failures else 0
     except (FrontendError, RemoteError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=True), file=sys.stderr)
         return 4

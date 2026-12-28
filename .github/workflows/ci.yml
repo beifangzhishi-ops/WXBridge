@@ -36,8 +36,8 @@ jobs:
       - name: CLI smoke checks
         run: |
           wxbridge --help
-          wxbridge --version
-          wxbridge status
+          wxbridge --node 6v chats --help
+          wxbridge --node noha messages --help
 
   package:
     runs-on: ubuntu-latest
