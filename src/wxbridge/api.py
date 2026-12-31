@@ -65,7 +65,7 @@ def _run_worker(argv: list[str], workdir: str) -> tuple[int, object]:
             [sys.executable, "-m", "wxbridge.local_ops", *argv],
             cwd=workdir, env=env, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=READER_TIMEOUT_SECONDS,
-            creationflags=NO_CONSOLE_FLAGS,
+            creationflags=NO_CONSOLE_FLAGS | getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0),
         )
     except subprocess.TimeoutExpired:
         return 4, {"error": "local_reader_timeout"}

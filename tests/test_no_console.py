@@ -10,10 +10,10 @@ from wxbridge.process import NO_CONSOLE_FLAGS
 
 
 class NoConsoleTests(unittest.TestCase):
-    def assert_hidden_calls(self, run, count):
+    def assert_hidden_calls(self, run, count, priority=0):
         self.assertEqual(run.call_count, count)
         for call in run.call_args_list:
-            self.assertEqual(call.kwargs["creationflags"], NO_CONSOLE_FLAGS)
+            self.assertEqual(call.kwargs["creationflags"], NO_CONSOLE_FLAGS | priority)
             self.assertTrue(call.kwargs["capture_output"])
         if hasattr(subprocess, "CREATE_NO_WINDOW"):
             self.assertNotEqual(NO_CONSOLE_FLAGS, 0)
@@ -23,7 +23,7 @@ class NoConsoleTests(unittest.TestCase):
             args=[], returncode=0, stdout='{"count":1}', stderr="")
         with patch.object(api.subprocess, "run", return_value=completed) as run:
             self.assertEqual(api.run_query(["sessions"]), (0, {"count": 1}))
-        self.assert_hidden_calls(run, 1)
+        self.assert_hidden_calls(run, 1, getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0))
 
     def test_snapshot_git_verification_suppresses_console(self):
         def synthetic_git(args, **kwargs):

@@ -40,9 +40,8 @@ Even for 6v, the EXE uses HTTP, never direct database access.
 Protocol 4 accepts repeated `--chat` arguments for one `messages` batch.
 A node serializes Readers with a 10-second queue deadline and a 90-second
 execution deadline inside the 105-second client timeout. The API owns each
-worker directory and removes it after the process exits. The installer
-registers task priority 4 for normal scheduling. Reinstall the task on both
-hosts when updating its settings.
+worker directory and removes it after the process exits. The API starts
+each Reader at normal process priority under the user-scoped supervisor.
 
 The API spawns `python -m wxbridge.local_ops` for each authorized query.
 `local_ops` is an internal API worker, **not a second public CLI**. The
