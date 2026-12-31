@@ -17,9 +17,10 @@ messages or automate the WeChat UI.
   SQLite mirrors in `%LOCALAPPDATA%\WXBridge\mirrors` under the local user
   profile. The files contain plaintext chat data. Keep this folder local.
 - Windows change notifications trigger refreshes with a five-second polling
-  fallback. The worker applies committed WAL pages to a staging copy and
-  rebuilds a shard when its source changes or its WAL resets. It validates
-  the new file before publishing. Queries use the last published copies.
+  fallback. The worker patches changed pages between requests and rolls
+  them back if validation fails. Initial builds, shrinking databases and
+  updates over 1024 pages use a separate validated file. Each request
+  shares one read-only connection per shard across its lookups.
 - The API's Reader subprocess and the Reader's pinned-source Git checks all
   use Windows `CREATE_NO_WINDOW`, so a query does not pop up transient CMD
   windows even though its subprocess output and exit status remain captured.

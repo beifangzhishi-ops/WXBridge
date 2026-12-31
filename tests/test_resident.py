@@ -1,5 +1,6 @@
 """Use SQLite-generated WALs with identity decoding and synthetic data."""
 from contextlib import closing
+from unittest.mock import patch
 from pathlib import Path
 from types import SimpleNamespace
 import sqlite3
@@ -48,7 +49,7 @@ class ResidentTests(unittest.TestCase):
         self.writer.execute("PRAGMA wal_checkpoint(TRUNCATE)")
         self.writer.execute("INSERT INTO demo VALUES (3)")
         self.assertEqual(self.read(), [1, 2, 3])
-        self.assertIn(1, self.calls)
+        self.assertIn(2, self.calls)
         with closing(readonly(self.target)) as conn, self.assertRaises(sqlite3.OperationalError):
             conn.execute("DELETE FROM demo")
 
@@ -64,6 +65,7 @@ class ResidentTests(unittest.TestCase):
         with self.cache.bind(db, upstream):
             with closing(db._open(rel)) as first:
                 self.assertTrue(first.execute("PRAGMA database_list").fetchone()[2].endswith("message__message_0.db"))
+            self.assertIs(db._open(rel), first)
             self.writer.execute("INSERT INTO demo VALUES (4)")
             self.assertEqual(db._open(rel).execute(sql).fetchone()[0], 0)
             self.assertFalse(self.cache.lock.acquire(blocking=False))
@@ -73,6 +75,21 @@ class ResidentTests(unittest.TestCase):
         db.account_dir = "other"
         with self.assertRaises(ValueError), self.cache.bind(db, upstream):
             pass
+
+    def test_delta_preserves_file_and_rolls_back_failed_validation(self):
+        self.assertEqual(self.read(), [])
+        identity = self.target.stat().st_ino
+        self.writer.execute("INSERT INTO demo VALUES (11)")
+        self.assertEqual(self.read(), [11])
+        self.assertEqual(identity, self.target.stat().st_ino)
+        self.writer.execute("INSERT INTO demo VALUES (12)")
+        with patch("wxbridge.resident.validate", side_effect=ValueError("bad")):
+            with self.assertRaises(ValueError):
+                self.read()
+        with closing(readonly(self.target)) as conn:
+            self.assertEqual(conn.execute("SELECT n FROM demo").fetchall(), [(11,)])
+        self.assertFalse(self.target.with_suffix(".json").exists())
+        self.assertEqual(self.read(), [11, 12])
 
     def test_restart_reuse_and_failed_publish(self):
         self.writer.execute("INSERT INTO demo VALUES (1)")

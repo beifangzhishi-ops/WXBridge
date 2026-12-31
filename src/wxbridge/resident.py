@@ -5,7 +5,6 @@ from contextlib import closing, contextmanager, ExitStack
 import hashlib
 import json
 import os
-import shutil
 import threading
 import time
 from pathlib import Path
@@ -81,12 +80,65 @@ def mirror_name(rel):
     return rel.replace("\\", "__").replace("/", "__")
 
 
+def signature(page):
+    return hashlib.sha256(page).digest()[:16]
+
+
+def finish(out, count):
+    out.seek(18)
+    out.write(b"\x01\x01")
+    out.seek(28)
+    out.write(count.to_bytes(4, "big"))
+    out.flush()
+    os.fsync(out.fileno())
+
+
+def validate(path):
+    with closing(readonly(path)) as check:
+        if check.execute("PRAGMA quick_check(1)").fetchall() != [("ok",)]:
+            raise ValueError("invalid_image")
+
+
+def patch_file(path, patch, count):
+    with path.open("r+b") as out:
+        size = path.stat().st_size
+        undo = {0: out.read(PAGE)}
+        try:
+            for offset, data in patch.items():
+                out.seek(offset)
+                undo[offset] = out.read(PAGE)
+                out.seek(offset)
+                out.write(data)
+            finish(out, count)
+            validate(path)
+        except BaseException:
+            for offset, data in undo.items():
+                out.seek(offset)
+                out.write(data)
+            out.truncate(size)
+            raise
+
+
+class SourceChanged(Exception):
+    """A checkpoint changed the base file during a refresh."""
+
+
+class Lease:
+    """The upstream closes each lookup. Share one connection per request."""
+    def __init__(self, conn):
+        self.execute = conn.execute
+
+    def close(self):
+        pass
+
+
 class Mirrors:
-    """One writer stages a file without blocking reads of the published copy."""
+    """One writer publishes validated changes between read requests."""
     def __init__(self, root):
         self.root = root
         self.lock = threading.Lock()
         self.ready = threading.Event()
+        self.hashes = {}
         self.account = None
         self.error = None
 
@@ -97,64 +149,101 @@ class Mirrors:
         base = stamp(path)
         try:
             old = json.loads(meta.read_text("ascii"))
-            if old["base"] != base or old["file"] != stamp(target):
+            if old["file"] != stamp(target):
                 old = None
         except (OSError, ValueError, KeyError, TypeError):
             old = None
-        wal_path = Path(str(path) + "-wal")
         try:
-            wal = wal_path.read_bytes()
+            wal = Path(str(path) + "-wal").read_bytes()
         except FileNotFoundError:
             wal = b""
         start = old["end"] if old else 0
-        if old and (len(wal) < start or digest(wal[:start]) != old["prefix"]):
-            old, start = None, 0
-        end, pages, changes = commits(wal, start)
-        if old and not pages:
+        append = (old and old["base"] == base and len(wal) >= start
+                  and digest(wal[:start]) == old["prefix"])
+        end, pages, changes = commits(wal, start if append else 0)
+        if append and not pages:
             return False
-        try:
-            if old:
-                shutil.copyfile(target, stage)
-            else:
-                with path.open("rb") as source, stage.open("xb") as out:
-                    number = 0
-                    while page := source.read(PAGE):
-                        number += 1
-                        if len(page) != PAGE:
-                            raise ValueError("partial_database_page")
-                        out.write(decode(page, number))
-            with stage.open("r+b") as out:
-                if pages:
-                    if pages > stage.stat().st_size // PAGE + len(changes):
-                        raise ValueError("invalid_commit_size")
-                    out.truncate(pages * PAGE)
-                    for number, page in changes.items():
-                        if number <= pages:
-                            out.seek((number - 1) * PAGE)
-                            out.write(decode(page, number))
-                    out.seek(28)
-                    out.write(pages.to_bytes(4, "big"))
-                out.seek(0)
-                if out.read(16) != b"SQLite format 3\x00":
-                    raise ValueError("invalid_database")
-                out.seek(18)
-                out.write(b"\x01\x01")
-                out.flush()
-                os.fsync(out.fileno())
-            with closing(readonly(stage)) as check:
-                if check.execute("PRAGMA quick_check(1)").fetchall() != [("ok",)]:
-                    raise ValueError("invalid_image")
+
+        size = base[2] // PAGE
+        if base[2] % PAGE or pages > size + len(changes) + start // FRAME:
+            raise ValueError("invalid_database_size")
+        count = pages or size
+        previous = self.hashes.get(target) if old else None
+        # A checkpoint can rewrite only a handful of pages in a large file.
+        # Track ciphertext fingerprints in RAM, never SQLite bodies.
+        hashes = bytearray(previous[:count*16]) if previous is not None else bytearray()
+        if previous is not None or not append:
+            hashes.extend(bytes(count*16 - len(hashes)))
+
+        def changed():
+            if append:
+                for number, page in changes.items():
+                    if number <= count:
+                        if hashes:
+                            hashes[(number-1)*16:number*16] = signature(page)
+                        yield number, decode(page, number)
+                return
+            with path.open("rb") as source:
+                for number in range(1, count + 1):
+                    page = source.read(PAGE)
+                    page = changes.get(number, page)
+                    if len(page) != PAGE:
+                        raise ValueError("partial_database_page")
+                    index = (number - 1) * 16
+                    key = signature(page)
+                    if previous is None or previous[index:index+16] != key:
+                        hashes[index:index+16] = key
+                        yield number, decode(page, number)
+
+        # Bound the rollback buffer. Initial builds, shrink and large rewrites
+        # use a separate validated file. Normal commits touch only dirty pages.
+        patch = {}
+        full = not old or old["file"][2] > count * PAGE
+        if not full:
+            with target.open("rb") as before:
+                for number, page in changed():
+                    offset = (number - 1) * PAGE
+                    before.seek(offset)
+                    if before.read(PAGE) != page:
+                        patch[offset] = page
+                    if len(patch) > 1024:
+                        full = True
+                        break
+        if full:
+            previous = None
+            start = 0
+            if append:
+                end, pages, changes = commits(wal, 0)
+                append = False
+            hashes = bytearray(count * 16)
+            try:
+                with stage.open("xb") as out:
+                    for _, data in changed():
+                        out.write(data)
+                    finish(out, count)
+                validate(stage)
+                if stamp(path) != base:
+                    raise SourceChanged
+                with self.lock:
+                    stage.replace(target)
+            finally:
+                stage.unlink(missing_ok=True)
+        elif patch:
             if stamp(path) != base:
-                raise ValueError("checkpoint_during_read")
+                raise SourceChanged
             with self.lock:
-                stage.replace(target)
-            record = dict(base=base, file=stamp(target), end=end, prefix=digest(wal[:end]))
-            pending = meta.with_suffix(".pending")
-            pending.write_text(json.dumps(record), "ascii")
-            pending.replace(meta)
-            return True
-        finally:
-            stage.unlink(missing_ok=True)
+                # No reader can observe partial changes. A crash without
+                # metadata forces a rebuild on the next process start.
+                meta.unlink()
+                self.hashes.pop(target, None)
+                patch_file(target, patch, count)
+        if hashes:
+            self.hashes[target] = hashes
+        record = dict(base=base, file=stamp(target), end=end, prefix=digest(wal[:end]))
+        pending = meta.with_suffix(".pending")
+        pending.write_text(json.dumps(record), "ascii")
+        pending.replace(meta)
+        return True
 
     def refresh(self, db, upstream):
         folder = self.root / digest(os.fsencode(db.account_dir))
@@ -171,8 +260,15 @@ class Mirrors:
                 with path.open("rb") as source:
                     if upstream._verify_enc_key(key[:32], source.read(PAGE)):
                         key = key[:32]
-            self.update(path, folder / mirror_name(rel),
-                        lambda page, number: upstream._decrypt_page(key, page, number))
+            target = folder / mirror_name(rel)
+            for attempt in range(2):
+                try:
+                    self.update(path, target,
+                                lambda page, number: upstream._decrypt_page(key, page, number))
+                    break
+                except SourceChanged:
+                    if attempt and (self.account != db.account_dir or not target.is_file()):
+                        raise
         with self.lock:
             self.account = db.account_dir
             self.error = None
@@ -187,12 +283,17 @@ class Mirrors:
                 raise ValueError("mirror_unavailable")
             folder = self.root / digest(os.fsencode(db.account_dir))
             with ExitStack() as handles:
+                opened = {}
+
                 def open_image(rel):
+                    if rel in opened:
+                        return opened[rel]
                     db._db_path(rel)
                     conn = handles.enter_context(closing(readonly(folder / mirror_name(rel))))
                     conn.row_factory = sqlite3.Row
                     conn.text_factory = upstream._sqlite_text_factory
-                    return conn
+                    opened[rel] = Lease(conn)
+                    return opened[rel]
 
                 db._open = open_image
                 db._invalidate_cache = lambda: None
