@@ -39,14 +39,15 @@ Even for 6v, the EXE uses HTTP, never direct database access.
 
 Protocol 4 accepts repeated `--chat` arguments for one `messages` batch.
 A node serializes Readers with a 10-second queue deadline and a 90-second
-execution deadline inside the 105-second client timeout. The API owns each
-worker directory and removes it after the process exits. The API starts
-each Reader at normal CPU priority. Each Windows Reader requests normal
-I/O priority for its own database work under the user-scoped supervisor.
+execution deadline inside the 105-second client timeout. The API launches one resident
+`wxbridge.local_ops --serve` worker at normal CPU and I/O priority and
+communicates over private stdin/stdout pipes. Timeout or pipe loss retires
+the worker. The next query starts a new process.
 
-The API spawns `python -m wxbridge.local_ops` for each authorized query.
-`local_ops` is an internal API worker, **not a second public CLI**. The
-original pinned upstream's CLI is unchanged and not executed by this API.
+Use Python 3.11+ with SQLite deserialize support, cryptography and zstandard
+for the Reader. On 6v the API launches `.vendor/replica-venv/Scripts/pythonw.exe`
+(Python 3.13). On noha the Reader uses the API's `.venv` interpreter.
+Restart the API after updating Reader code.
 
 The EXE always adds its own `environment_id` based on which configured API
 it called. A local path returned from `files --id` refers to that environment;

@@ -13,10 +13,7 @@ messages or automate the WeChat UI.
 - **noha:** the same Python HTTP API and local Reader; **no EXE required**.
 - The EXE queries both nodes in parallel by default. Use `--node 6v` or
   `--node noha` before the command to contact just one machine.
-- Each API starts a short-lived internal `wxbridge.local_ops` Python worker,
-  which calls the cached-key Reader on *that machine only*. The old WXBridge
-  19-command user CLI has been removed; the original pinned upstream CLI is
-  unchanged in `.vendor/replica-src/`.
+- Each API starts a resident Reader on its first request. SQLite images stay in memory on that node. Each request checks the main file and WAL of every accessed shard. The Reader applies new committed pages, reuses unchanged images and rebuilds affected shards on replacement, checkpoint or WAL reset.
 - The API's Reader subprocess and the Reader's pinned-source Git checks all
   use Windows `CREATE_NO_WINDOW`, so a query does not pop up transient CMD
   windows even though its subprocess output and exit status remain captured.
@@ -25,7 +22,7 @@ messages or automate the WeChat UI.
 - HTTP request deadlines return `remote_timeout`; network or connection
   failures return `remote_unreachable`. Neither result means zero transactions.
 - Data queries allow 105 seconds for the HTTP client so the API's 90-second
-  one-shot Reader can finish or report `local_reader_timeout` itself. Slow
+  Reader can finish or report `local_reader_timeout` itself. Slow
   reads remain failed/unverified until a complete, valid response arrives.
 - Both API hosts have a headless supervisor monitoring the authenticated local
   HTTP endpoint and relaunching an unhealthy API process through the
@@ -71,8 +68,7 @@ successful results. With one chat the node returns `messages` directly.
 
 Each node runs one Reader at a time. A request waits up to 10 seconds for
 the slot, then returns `local_reader_busy`. Retry after the active request
-finishes. The API removes the worker directory after success, failure or
-the 90-second worker timeout. `remote_access_denied` indicates local access
+finishes. A 90-second timeout discards the Reader and its images. The next query starts a fresh Reader. `remote_access_denied` indicates local access
 restrictions on the connection.
 
 ## Machine selection
@@ -98,8 +94,7 @@ error on stderr. Queries use local databases even when WeChat is closed.
 ## Reader and source safety
 
 Every request uses local encrypted WeChat databases and previously provisioned
-DPAPI-protected keys. Temporary decrypted SQLite copies are cleaned up when
-the request ends. Missing keys cause an explicit error, never a silent key
+DPAPI-protected keys. SQLite runs in memory with memory-backed temporary tables. Missing keys cause an explicit error, never a silent key
 extraction. Searches and file listing examine capped recent windows and do
 not claim full-history coverage. Pinned upstream `db.py`, `media.py` and
 `moment.py` remain unmodified.

@@ -1,6 +1,6 @@
 """Read-only Tailscale HTTP API for a Windows WXBridge Python installation.
 
-The API starts a one-shot local Reader worker. Only the public EXE routes
+The API starts a resident local Reader. Only the public EXE routes
 between machines, and upstream's CLI is never invoked.
 """
 
@@ -17,7 +17,6 @@ import subprocess
 import sys
 import threading
 
-from .cached import CachedError, _temporary_reader_dir
 from .remote import API_VERSION
 from .runtime import app_root
 from .process import NO_CONSOLE_FLAGS
@@ -43,41 +42,85 @@ def valid_query_args(value: object) -> bool:
 
 
 def run_query(argv: list[str]) -> tuple[int, object]:
-    """Run the local-only cached-key Reader on the machine holding the DB."""
     if not _reader_slot.acquire(timeout=QUEUE_TIMEOUT_SECONDS):
         return 4, {"error": "local_reader_busy"}
     try:
-        # The worker creates its own scratch under cwd. The parent outlives
-        # subprocess.run's kill-and-wait on timeout and owns the outer directory.
-        with _temporary_reader_dir() as workdir:
-            return _run_worker(argv, workdir)
-    except (OSError, CachedError):
-        return 4, {"error": "local_scratch_failed"}
+        return _worker.request(argv)
     finally:
         _reader_slot.release()
 
 
-def _run_worker(argv: list[str], workdir: str) -> tuple[int, object]:
-    env = os.environ.copy()
-    env["PYTHONPATH"] = str(app_root() / "src")
-    try:
-        completed = subprocess.run(
-            [sys.executable, "-m", "wxbridge.local_ops", *argv],
-            cwd=workdir, env=env, capture_output=True, text=True,
-            encoding="utf-8", errors="replace", timeout=READER_TIMEOUT_SECONDS,
+class Worker:
+    """Single serialized pipe. Discard the process after any framing failure."""
+    def __init__(self):
+        self.process = None
+
+    def close(self):
+        child, self.process = self.process, None
+        if child is not None:
+            child.stdin.close()
+            if child.poll() is None:
+                child.kill()
+            child.wait()
+            child.stdout.close()
+
+    def start(self):
+        env = os.environ.copy()
+        env.pop("WXBRIDGE_API_TOKEN", None)
+        env["PYTHONPATH"] = str(app_root() / "src")
+        python = sys.executable
+        if os.name == "nt" and env.get("WXBRIDGE_NODE_ID") == "6v":
+            python = str(app_root() / ".vendor/replica-venv/Scripts/pythonw.exe")
+        self.process = subprocess.Popen(
+            [python, "-B", "-m", "wxbridge.local_ops", "--serve"],
+            cwd=str(app_root()), env=env, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             creationflags=NO_CONSOLE_FLAGS | getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0),
         )
-    except subprocess.TimeoutExpired:
-        return 4, {"error": "local_reader_timeout"}
-    except OSError:
-        return 4, {"error": "local_reader_unavailable"}
-    try:
-        if completed.returncode == 0:
-            return 0, json.loads(completed.stdout)
-        error_data = json.loads(completed.stderr.strip().splitlines()[-1])
-        return 4, {"error": error_data.get("error", "local_reader_failed")}
-    except (IndexError, AttributeError, ValueError, TypeError):
+
+    def request(self, argv):
+        if self.process is None or self.process.poll() is not None:
+            self.close()
+            try:
+                self.start()
+            except OSError:
+                return 4, {"error": "local_reader_unavailable"}
+        child = self.process
+        expired = threading.Event()
+
+        def expire():
+            expired.set()
+            child.stdin.close()
+            child.kill()
+
+        timer = threading.Timer(READER_TIMEOUT_SECONDS, expire)
+        timer.start()
+        try:
+            child.stdin.write(json.dumps(argv).encode("ascii") + b"\n")
+            child.stdin.flush()
+            line = child.stdout.readline(4 * 1024 * 1024 + 1)
+        except (ValueError, OSError):
+            line = b""
+        finally:
+            timer.cancel()
+            timer.join()
+        if expired.is_set():
+            self.close()
+            return 4, {"error": "local_reader_timeout"}
+        if len(line) > 4 * 1024 * 1024:
+            self.close()
+            return 4, {"error": "remote_response_too_large"}
+        try:
+            code, data = json.loads(line)
+            if code in (0, 4) and isinstance(data, dict):
+                return code, data
+        except (ValueError, TypeError):
+            pass
+        self.close()
         return 4, {"error": "local_reader_failed"}
+
+
+_worker = Worker()
 
 
 def make_handler(secret: str):
@@ -177,6 +220,8 @@ def main(argv=None) -> int:
         return 0
     finally:
         server.server_close()
+        with _reader_slot:
+            _worker.close()
     return 0
 
 

@@ -1,9 +1,4 @@
-"""Internal one-shot, read-only data worker used *only* by the local API.
-
-This is not the public CLI, nor upstream's CLI. It never chooses an environment.
-Each API request runs in a short-lived subprocess, isolating DB/decrypted
-scratch lifetime and avoiding shared process stdout captures.
-"""
+"""Internal serialized Reader for the local API."""
 
 from __future__ import annotations
 
@@ -11,10 +6,13 @@ import argparse
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
+import queue
+import threading
 import sqlite3
 import sys
 
-from .cached import CachedError, open_cached_reader, pin_batch_copies
+from .cached import CachedError, open_cached_reader
 from .commands import add_commands, _bounded, _limit, _offset
 from .extras import read_extra
 from .keyvault import KeyVaultError
@@ -130,7 +128,6 @@ def _dispatch(reader, args):
             return read(args.chat[0])
         if len(args.chat) > 10:
             raise QueryError("too_many_chats")
-        pin_batch_copies(reader.db)
         conversations = []
         for chat in args.chat:
             try:
@@ -173,7 +170,6 @@ def execute(args) -> dict:
 
 def main(argv=None) -> int:
     args = parser().parse_args(argv)
-    normal_reader_io()
     try:
         result = execute(args)
         print(json.dumps(result, ensure_ascii=True, separators=(",", ":")))
@@ -194,5 +190,37 @@ def main(argv=None) -> int:
     return 4
 
 
+def serve():
+    normal_reader_io()
+    requests = queue.Queue()
+
+    def receive():
+        # A Windows venv launcher can exit before its interpreter.
+        # Pipe EOF also retires the interpreter during a slow request.
+        try:
+            for line in sys.stdin.buffer:
+                requests.put(line)
+        finally:
+            os._exit(0)
+
+    threading.Thread(target=receive, daemon=True).start()
+    while True:
+        line = requests.get()
+        output, errors = io.StringIO(), io.StringIO()
+        try:
+            with redirect_stdout(output), redirect_stderr(errors):
+                code = main(json.loads(line))
+            data = json.loads((errors if code else output).getvalue())
+        except SystemExit:
+            code, data = 4, {"error": "invalid_query_args"}
+        except Exception:
+            code, data = 4, {"error": "local_reader_failed"}
+        print(json.dumps([code, data], separators=(",", ":")), flush=True)
+        del data, output, errors, line
+
+
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if sys.argv[1:] == ["--serve"]:
+        serve()
+    else:
+        raise SystemExit(main())

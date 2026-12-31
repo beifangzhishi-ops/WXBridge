@@ -24,16 +24,24 @@ class NoConsoleTests(unittest.TestCase):
         self.assertEqual(run.call_count, count)
         for call in run.call_args_list:
             self.assertEqual(call.kwargs["creationflags"], NO_CONSOLE_FLAGS | priority)
+            self.assertEqual(call.kwargs["stdin"], subprocess.DEVNULL)
             self.assertTrue(call.kwargs["capture_output"])
         if hasattr(subprocess, "CREATE_NO_WINDOW"):
             self.assertNotEqual(NO_CONSOLE_FLAGS, 0)
 
     def test_api_worker_preserves_json_and_suppresses_console(self):
-        completed = subprocess.CompletedProcess(
-            args=[], returncode=0, stdout='{"count":1}', stderr="")
-        with patch.object(api.subprocess, "run", return_value=completed) as run:
-            self.assertEqual(api.run_query(["sessions"]), (0, {"count": 1}))
-        self.assert_hidden_calls(run, 1, getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0))
+        worker = api.Worker()
+        with patch.object(api.subprocess, "Popen") as launch:
+            child = launch.return_value
+            child.poll.return_value = None
+            child.stdout.readline.return_value = b'[0,{"count":1}]\n'
+            for _ in range(2):
+                self.assertEqual(worker.request(["sessions"]), (0, {"count": 1}))
+            launch.assert_called_once()
+            self.assertEqual(launch.call_args.kwargs["creationflags"],
+                             NO_CONSOLE_FLAGS | getattr(subprocess, "NORMAL_PRIORITY_CLASS", 0))
+            self.assertNotIn("WXBRIDGE_API_TOKEN", launch.call_args.kwargs["env"])
+            worker.close()
 
     def test_snapshot_git_verification_suppresses_console(self):
         def synthetic_git(args, **kwargs):

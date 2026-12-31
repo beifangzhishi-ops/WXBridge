@@ -56,10 +56,4 @@ disabling the command.
 Other registered CCM/Codex workspaces should call
 `C:\path\to\WXBridge\WXBridge.exe` while retaining
 their own workspace handle. A projectless CCM handle on 6v also works. The
-DPAPI key vault is read-only for normal queries. Temporary decrypted SQLite
-copies are prepared under the invoking working directory, then removed on
-normal exit. Existing Windows ACL restrictions may still prevent a particular
-workspace from reading databases or creating temporary directories. A
-different-directory `sessions --limit 1` query succeeded with exit code 0.
-CCM connection errors are not evidence of WXBridge read permission denial or
-a requirement to enter the WXBridge development workspace.
+DPAPI key vault is read-only for normal queries. Each node keeps read-only SQLite images in its Reader process.

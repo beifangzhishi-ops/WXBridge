@@ -60,7 +60,7 @@ def _load_upstream():
         try:
             proc = subprocess.run(
                 [*git, "rev-parse", "HEAD"],
-                capture_output=True, text=True, check=False, timeout=5,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=5,
                 creationflags=NO_CONSOLE_FLAGS,
             )
         except (FileNotFoundError, subprocess.TimeoutExpired):
@@ -72,12 +72,12 @@ def _load_upstream():
         try:
             expected = subprocess.run(
                 [*git, "rev-parse", "HEAD:wechatauto/db.py"],
-                capture_output=True, text=True, check=False, timeout=5,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False, timeout=5,
                 creationflags=NO_CONSOLE_FLAGS,
             )
             actual = subprocess.run(
                 ["git", "hash-object", str(src)],
-                capture_output=True, text=True, timeout=5,
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5,
                 creationflags=NO_CONSOLE_FLAGS,
             )
         except (FileNotFoundError, subprocess.TimeoutExpired):

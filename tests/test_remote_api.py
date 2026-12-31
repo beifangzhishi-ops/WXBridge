@@ -128,27 +128,26 @@ class TestRemoteApi(unittest.TestCase):
                         opener.reset_mock()
 
     def test_local_reader_deadline_is_not_a_connection_failure(self):
-        paths = []
-        def timeout(*args, **kwargs):
-            path = Path(kwargs["cwd"])
-            paths.append(path)
-            (path / "child").mkdir()
-            (path / "child" / "scratch.db").write_bytes(b"synthetic")
-            raise subprocess.TimeoutExpired("fictional-worker", 90)
-        with patch("wxbridge.api.subprocess.run", side_effect=timeout):
-            code, result = run_query(["messages", "--chat", "fictional", "--limit", "5"])
-        self.assertEqual((code, result), (4, {"error": "local_reader_timeout"}))
-        self.assertFalse(paths[0].exists())
+        worker = api.Worker()
+        with patch.object(api, "_worker", worker), patch.object(api, "READER_TIMEOUT_SECONDS", 0.2):
+            import sys
+            worker.process = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(10)"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, creationflags=api.NO_CONSOLE_FLAGS)
+            child = worker.process
+            self.assertEqual(run_query(["chats"]), (4, {"error": "local_reader_timeout"}))
+            self.assertIsNotNone(child.poll())
+            self.assertIsNone(worker.process)
         self.assertFalse(api._reader_slot.locked())
 
     def test_contention_does_not_start_another_worker(self):
         self.assertLess(api.QUEUE_TIMEOUT_SECONDS + READER_TIMEOUT_SECONDS, QUERY_TIMEOUT_SECONDS)
-        with api._reader_slot, patch.object(api, "QUEUE_TIMEOUT_SECONDS", 0), patch.object(api, "_run_worker") as worker:
+        with api._reader_slot, patch.object(api, "QUEUE_TIMEOUT_SECONDS", 0), patch.object(api._worker, "request") as worker:
             self.assertEqual(run_query(["chats"]), (4, {"error": "local_reader_busy"}))
             worker.assert_not_called()
 
     def test_local_reader_start_failure_is_separate(self):
-        with patch("wxbridge.api.subprocess.run", side_effect=OSError("synthetic")):
+        with patch("wxbridge.api.subprocess.Popen", side_effect=OSError("synthetic")):
             code, result = run_query(["sessions"])
         self.assertEqual((code, result), (4, {"error": "local_reader_unavailable"}))
 

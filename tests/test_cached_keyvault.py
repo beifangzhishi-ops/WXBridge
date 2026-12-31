@@ -1,7 +1,6 @@
 """All key/cache tests use invented keys and fake DB readers only."""
 
 import json
-from contextlib import contextmanager
 import os
 from pathlib import Path
 import shutil
@@ -104,7 +103,7 @@ class CacheBackendTests(unittest.TestCase):
             self.addCleanup(stub.stop)
 
     def test_stub_reader_no_memory_calls(self):
-        db = cached._prepare(self.module, "fictional-temp")
+        db = cached._prepare(self.module)
         self.assertEqual(db._keys, InventedDB._keys)
         with self.assertRaisesRegex(cached.CachedError, "disabled"):
             db.extract_keys()
@@ -124,61 +123,19 @@ class CacheBackendTests(unittest.TestCase):
                 InventedDB.account, keyvault._fingerprint(InventedDB.account_dir),
                 {"session/session.db": b"z" * 32})):
             with self.assertRaisesRegex(cached.CachedError, "stale"):
-                cached._prepare(self.module, "fictional-temp")
+                cached._prepare(self.module)
 
     def test_wrong_account_location_refused(self):
         with patch.object(cached, "unseal_keys", return_value=(
                 InventedDB.account, "0" * 64, dict(InventedDB._keys))):
             with self.assertRaisesRegex(cached.CachedError, "does_not_match"):
-                cached._prepare(self.module, "fictional-temp")
+                cached._prepare(self.module)
 
-    def test_ephemeral_db_cache_uses_callers_workdir_not_wxbridge_root(self):
-        """No real Windows scratch directory/ACL mutation in this test."""
-        expected_dir = Path.cwd()
-        @contextmanager
-        def simulated_temp():
-            yield str(expected_dir / "fictional-temporary-database-directory")
-
-        with patch.object(cached, "_load_upstream", return_value=object()):
-            with patch.object(cached, "_prepare", side_effect=lambda _u, path: (
-                    SimpleNamespace(get_sessions=lambda limit: [],
-                                    workdir=path))):
-                with patch.object(cached, "_temporary_reader_dir",
-                                  side_effect=simulated_temp):
-                    with cached.open_cached_reader() as reader:
-                        self.assertEqual(Path(reader.db.workdir).parent, expected_dir)
-
-    def test_batch_reopens_first_validated_copy_read_only(self):
-        import sqlite3
-        from contextlib import closing
-        with cached._temporary_reader_dir() as location:
-            calls = []
-            def build(rel):
-                calls.append(rel)
-                conn = sqlite3.connect(str(Path(location) / rel))
-                conn.row_factory = sqlite3.Row
-                conn.text_factory = bytes
-                conn.execute("CREATE TABLE fixture(value)")
-                return conn
-            db = SimpleNamespace(workdir=location, _open=build)
-            cached.pin_batch_copies(db)
-            db._open("a.db").close()
-            with closing(db._open("a.db")) as conn:
-                self.assertEqual(conn.execute("SELECT 'abc' AS s").fetchone()["s"], b"abc")
-                with self.assertRaises(sqlite3.OperationalError):
-                    conn.execute("INSERT INTO fixture VALUES (1)")
-            self.assertEqual(calls, ["a.db"])
-            (Path(location) / "a.db").unlink()
-            db._open("a.db").close()
-            self.assertEqual(calls, ["a.db", "a.db"])
-
-    def test_ephemeral_workspace_directory_is_writable_and_cleaned(self):
-        with cached._temporary_reader_dir() as location:
-            directory = Path(location)
-            self.assertEqual(directory.parent, Path.cwd())
-            self.assertTrue(directory.is_dir())
-            (directory / "fictional-test-only.txt").write_text("fictional")
-        self.assertFalse(directory.exists())
+    def test_worker_uses_memory(self):
+        with patch.object(cached, "_verified_upstream", return_value=self.module):
+            with cached.open_cached_reader() as reader:
+                self.assertEqual(reader.db.workdir, os.devnull)
+                self.assertEqual(reader.db.keys_file, os.devnull)
 
 
 if __name__ == "__main__":
