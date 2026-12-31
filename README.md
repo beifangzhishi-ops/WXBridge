@@ -62,7 +62,8 @@ can read directly in the reported environment. Nothing is copied or streamed.
 ```
 
 Repeat `--chat` up to 10 times in one command. Each node uses one Reader and
-reuses validated copies of unchanged shards. Filters, offset and limit apply
+uses the first validated copy of each shard throughout the batch. The next
+request reads fresh data. Filters, offset and limit apply
 to each conversation. With multiple chats, each node returns an ordered
 `conversations` list with the original `query` and its messages or lookup
 error, plus an `errors` count. A lookup failure sets exit 4 and preserves

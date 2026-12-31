@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import sqlite3
 import tempfile
 from types import MethodType
 
@@ -59,6 +60,24 @@ def _temporary_reader_dir():
 
 def _blocked(*_args, **_kwargs):
     raise CachedError("automatic_key_extraction_disabled")
+
+
+def pin_batch_copies(db):
+    """Reopen only copies validated in this one-shot Reader, even as WALs change."""
+    original = db._open
+    copies = {}
+
+    def open_copy(rel):
+        path = Path(db.workdir) / rel.replace(os.sep, "__")
+        if rel not in copies or not path.is_file():
+            conn = original(rel)
+            copies[rel] = (conn.row_factory, conn.text_factory)
+            return conn
+        conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        conn.row_factory, conn.text_factory = copies[rel]
+        return conn
+
+    db._open = open_copy
 
 
 def _prepare(upstream, temporary_directory: str):

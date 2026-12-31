@@ -148,6 +148,30 @@ class CacheBackendTests(unittest.TestCase):
                     with cached.open_cached_reader() as reader:
                         self.assertEqual(Path(reader.db.workdir).parent, expected_dir)
 
+    def test_batch_reopens_first_validated_copy_read_only(self):
+        import sqlite3
+        from contextlib import closing
+        with cached._temporary_reader_dir() as location:
+            calls = []
+            def build(rel):
+                calls.append(rel)
+                conn = sqlite3.connect(str(Path(location) / rel))
+                conn.row_factory = sqlite3.Row
+                conn.text_factory = bytes
+                conn.execute("CREATE TABLE fixture(value)")
+                return conn
+            db = SimpleNamespace(workdir=location, _open=build)
+            cached.pin_batch_copies(db)
+            db._open("a.db").close()
+            with closing(db._open("a.db")) as conn:
+                self.assertEqual(conn.execute("SELECT 'abc' AS s").fetchone()["s"], b"abc")
+                with self.assertRaises(sqlite3.OperationalError):
+                    conn.execute("INSERT INTO fixture VALUES (1)")
+            self.assertEqual(calls, ["a.db"])
+            (Path(location) / "a.db").unlink()
+            db._open("a.db").close()
+            self.assertEqual(calls, ["a.db", "a.db"])
+
     def test_ephemeral_workspace_directory_is_writable_and_cleaned(self):
         with cached._temporary_reader_dir() as location:
             directory = Path(location)

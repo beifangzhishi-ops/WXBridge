@@ -14,7 +14,7 @@ import json
 import sqlite3
 import sys
 
-from .cached import CachedError, open_cached_reader
+from .cached import CachedError, open_cached_reader, pin_batch_copies
 from .commands import add_commands, _bounded, _limit, _offset
 from .extras import read_extra
 from .keyvault import KeyVaultError
@@ -129,6 +129,7 @@ def _dispatch(reader, args):
             return read(args.chat[0])
         if len(args.chat) > 10:
             raise QueryError("too_many_chats")
+        pin_batch_copies(reader.db)
         conversations = []
         for chat in args.chat:
             try:
