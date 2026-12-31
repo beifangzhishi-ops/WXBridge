@@ -1,7 +1,13 @@
-"""Memory-only SQLite images for the serialized local Reader."""
+"""Local SQLite mirrors for the serialized local Reader."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from contextlib import closing, contextmanager, ExitStack
+import hashlib
+import json
+import os
+import shutil
+import threading
+import time
 from pathlib import Path
 import sqlite3
 import struct
@@ -54,137 +60,168 @@ def commits(raw, start):
     return end, count, changes
 
 
-class Lease:
-    """Upstream closes each query's handle. Only the cache closes SQLite."""
-    def __init__(self, conn, name):
-        self.conn, self.name = conn, name
-
-    def execute(self, *args):
-        return self.conn.execute(*args)
-
-    def close(self):
-        pass
-
-
-@dataclass
-class Image:
-    stamp: tuple
-    prefix: bytes
-    conn: sqlite3.Connection
-
-
 def stamp(path):
     stat = path.stat()
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns]
 
 
-def load_main(path, decode):
-    data = bytearray()
-    with path.open("rb") as source:
-        while page := source.read(PAGE):
-            if len(page) != PAGE:
-                raise ValueError("partial_database_page")
-            data.extend(decode(page, len(data) // PAGE + 1))
-    return data
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
 
 
-class Images:
-    def __init__(self):
-        self.entries = {}
-        self.identity = None
+def readonly(path):
+    conn = sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
+    conn.execute("PRAGMA query_only=ON")
+    conn.execute("PRAGMA temp_store=MEMORY")
+    conn.execute("PRAGMA cache_size=-1024")
+    return conn
 
-    def clear(self):
-        for image in self.entries.values():
-            image.conn.close()
-        self.entries.clear()
-        self.identity = None
 
-    def read(self, path, decode, text_factory):
-        old = self.entries.get(path)
+def mirror_name(rel):
+    return rel.replace("\\", "__").replace("/", "__")
+
+
+class Mirrors:
+    """One writer stages a file without blocking reads of the published copy."""
+    def __init__(self, root):
+        self.root = root
+        self.lock = threading.Lock()
+        self.ready = threading.Event()
+        self.account = None
+        self.error = None
+
+    def update(self, path, target, decode):
+        meta = target.with_suffix(".json")
+        stage = target.with_suffix(".tmp")
+        stage.unlink(missing_ok=True)
         base = stamp(path)
         try:
-            wal = Path(str(path) + "-wal").read_bytes()
+            old = json.loads(meta.read_text("ascii"))
+            if old["base"] != base or old["file"] != stamp(target):
+                old = None
+        except (OSError, ValueError, KeyError, TypeError):
+            old = None
+        wal_path = Path(str(path) + "-wal")
+        try:
+            wal = wal_path.read_bytes()
         except FileNotFoundError:
             wal = b""
-        reuse = old and old.stamp == base and wal.startswith(old.prefix)
-        start = len(old.prefix) if reuse else 0
+        start = old["end"] if old else 0
+        if old and (len(wal) < start or digest(wal[:start]) != old["prefix"]):
+            old, start = None, 0
         end, pages, changes = commits(wal, start)
-        if reuse and not pages:
+        if old and not pages:
+            return False
+        try:
+            if old:
+                shutil.copyfile(target, stage)
+            else:
+                with path.open("rb") as source, stage.open("xb") as out:
+                    number = 0
+                    while page := source.read(PAGE):
+                        number += 1
+                        if len(page) != PAGE:
+                            raise ValueError("partial_database_page")
+                        out.write(decode(page, number))
+            with stage.open("r+b") as out:
+                if pages:
+                    if pages > stage.stat().st_size // PAGE + len(changes):
+                        raise ValueError("invalid_commit_size")
+                    out.truncate(pages * PAGE)
+                    for number, page in changes.items():
+                        if number <= pages:
+                            out.seek((number - 1) * PAGE)
+                            out.write(decode(page, number))
+                    out.seek(28)
+                    out.write(pages.to_bytes(4, "big"))
+                out.seek(0)
+                if out.read(16) != b"SQLite format 3\x00":
+                    raise ValueError("invalid_database")
+                out.seek(18)
+                out.write(b"\x01\x01")
+                out.flush()
+                os.fsync(out.fileno())
+            with closing(readonly(stage)) as check:
+                if check.execute("PRAGMA quick_check(1)").fetchall() != [("ok",)]:
+                    raise ValueError("invalid_image")
             if stamp(path) != base:
                 raise ValueError("checkpoint_during_read")
-            return old.conn
+            with self.lock:
+                stage.replace(target)
+            record = dict(base=base, file=stamp(target), end=end, prefix=digest(wal[:end]))
+            pending = meta.with_suffix(".pending")
+            pending.write_text(json.dumps(record), "ascii")
+            pending.replace(meta)
+            return True
+        finally:
+            stage.unlink(missing_ok=True)
 
-        data = bytearray(old.conn.serialize()) if reuse else load_main(path, decode)
-        if pages:
-            if pages > len(data) // PAGE + len(changes):
-                raise ValueError("invalid_commit_size")
-            del data[pages * PAGE:]
-            if len(data) < pages * PAGE:
-                data.extend(bytes(pages * PAGE - len(data)))
-            for number, page in changes.items():
-                if number <= pages:
-                    data[(number-1)*PAGE:number*PAGE] = decode(page, number)
-            data[28:32] = pages.to_bytes(4, "big")
-        if stamp(path) != base:
-            raise ValueError("checkpoint_during_read")
-        if not data.startswith(b"SQLite format 3\x00"):
-            raise ValueError("invalid_database")
-        # The image already includes committed WAL pages. SQLite's in-memory
-        # pager must not try to open an external journal.
-        data[18:20] = b"\x01\x01"
-        conn = sqlite3.connect(":memory:")
-        try:
-            conn.deserialize(data)
-            conn.execute("PRAGMA temp_store=MEMORY")
-            conn.execute("PRAGMA query_only=ON")
-            if conn.execute("PRAGMA quick_check(1)").fetchall() != [("ok",)]:
-                raise ValueError("invalid_image")
-            conn.row_factory = sqlite3.Row
-            conn.text_factory = text_factory
-        except BaseException:
-            conn.close()
-            raise
-        if old:
-            old.conn.close()
-        self.entries[path] = Image(base, wal[:end], conn)
-        return conn
+    def refresh(self, db, upstream):
+        folder = self.root / digest(os.fsencode(db.account_dir))
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        wanted = set(db._message_dbs())
+        for rel, filename, _ in db._db_files:
+            name = Path(filename).name
+            if name in ("session.db", "contact.db", "sns.db", "message_resource.db") or name.startswith("media_"):
+                wanted.add(rel)
+        for rel in sorted(wanted):
+            path = Path(db._db_path(rel))
+            key = db._keys[rel]
+            if len(key) == 48:
+                with path.open("rb") as source:
+                    if upstream._verify_enc_key(key[:32], source.read(PAGE)):
+                        key = key[:32]
+            self.update(path, folder / mirror_name(rel),
+                        lambda page, number: upstream._decrypt_page(key, page, number))
+        with self.lock:
+            self.account = db.account_dir
+            self.error = None
+            self.ready.set()
 
+    @contextmanager
     def bind(self, db, upstream):
-        identity = (db.account_dir, tuple(sorted(db._keys.items())))
-        if self.identity != identity:
-            self.clear()
-            self.identity = identity
-        paths = {Path(path) for _, path, _ in db._db_files}
-        for removed in self.entries.keys() - paths:
-            self.entries.pop(removed).conn.close()
-        pinned = {}
+        if not self.ready.wait(75):
+            raise ValueError("mirror_initializing")
+        with self.lock:
+            if self.error or self.account != db.account_dir:
+                raise ValueError("mirror_unavailable")
+            folder = self.root / digest(os.fsencode(db.account_dir))
+            with ExitStack() as handles:
+                def open_image(rel):
+                    db._db_path(rel)
+                    conn = handles.enter_context(closing(readonly(folder / mirror_name(rel))))
+                    conn.row_factory = sqlite3.Row
+                    conn.text_factory = upstream._sqlite_text_factory
+                    return conn
 
-        def open_image(rel):
-            if rel not in pinned:
-                path = Path(db._db_path(rel))
-                key = db._keys[rel]
-                if len(key) == 48:
-                    with path.open("rb") as source:
-                        if upstream._verify_enc_key(key[:32], source.read(PAGE)):
-                            key = key[:32]
-                def decode(page, number):
-                    return upstream._decrypt_page(key, page, number)
-                for attempt in range(2):
-                    try:
-                        pinned[rel] = self.read(path, decode, upstream._sqlite_text_factory)
-                        break
-                    except (OSError, sqlite3.Error, ValueError):
-                        stale = self.entries.pop(path, None)
-                        if stale:
-                            stale.conn.close()
-                        if attempt:
-                            raise
-            return Lease(pinned[rel], rel.replace(chr(92), "__").replace("/", "__"))
+                db._open = open_image
+                db._invalidate_cache = lambda: None
+                yield
 
-        def invalidate():
-            pinned.clear()
-            self.clear()
 
-        db._open = open_image
-        db._shard_label = lambda conn: conn.name
-        db._invalidate_cache = invalidate
+def watch(folder):
+    """Native Windows change notifications coalesced with a five-second rescan."""
+    if os.name != "nt":
+        while True:
+            time.sleep(5)
+            yield
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    first = kernel.FindFirstChangeNotificationW
+    first.argtypes = [wintypes.LPCWSTR, wintypes.BOOL, wintypes.DWORD]
+    first.restype = wintypes.HANDLE
+    handle = wintypes.HANDLE(first(str(folder), True, 1 | 2 | 8 | 16))
+    try:
+        while handle.value != ctypes.c_void_p(-1).value:
+            result = kernel.WaitForSingleObject(handle, 5000)
+            if result == 0:
+                time.sleep(0.4)
+                if not kernel.FindNextChangeNotification(handle):
+                    return
+            elif result != 258:
+                return
+            yield
+    finally:
+        if handle.value != ctypes.c_void_p(-1).value:
+            kernel.FindCloseChangeNotification(handle)

@@ -56,4 +56,4 @@ disabling the command.
 Other registered CCM/Codex workspaces should call
 `C:\path\to\WXBridge\WXBridge.exe` while retaining
 their own workspace handle. A projectless CCM handle on 6v also works. The
-DPAPI key vault is read-only for normal queries. Each node keeps read-only SQLite images in its Reader process.
+DPAPI key vault is read-only for normal queries. Each node maintains per-user disk mirrors for read-only queries.

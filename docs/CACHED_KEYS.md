@@ -5,10 +5,10 @@ This describes the **internal** Windows DPAPI key vault for maintenance. Ordinar
 ## Stored data
 
 - The ignored `WXBridge/.state/wechat-keys.dpapi` file holds per-database decryption keys, an account identifier, and a hashed storage-folder fingerprint.
-- **Messages are not cached by WXBridge.** Message content comes from WeChat's own local encrypted database files.
+- Plaintext SQLite mirrors live in `%LOCALAPPDATA%\WXBridge\mirrors` under a per-account directory.
 - Only already provisioned, verified keys are used. Routine queries never scan WeChat process memory or extract new keys.
 - Keys are protected at rest with Windows current-user DPAPI; this does not prevent access by malware running under that same Windows user.
-- Each query verifies current database/key compatibility, uses temporary plaintext SQLite copies in the invoking working directory, then cleans them up.
+- Each query verifies current database/key compatibility, then opens the published mirrors read-only.
 - A missing vault returns `key_not_found`. Other unusable key material returns `key_unavailable`; database access errors return `database_read_failed`.
 
 ## Use

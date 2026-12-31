@@ -6,7 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 
-from wxbridge.resident import Images, commits, FRAME
+from wxbridge.resident import Mirrors, commits, FRAME, readonly
 
 
 class ResidentTests(unittest.TestCase):
@@ -20,8 +20,8 @@ class ResidentTests(unittest.TestCase):
         self.writer.execute("CREATE TABLE demo (n INTEGER)")
         self.writer.execute("PRAGMA journal_mode=WAL")
         self.writer.execute("PRAGMA wal_autocheckpoint=0")
-        self.cache = Images()
-        self.addCleanup(self.cache.clear)
+        self.cache = Mirrors(Path(tmp.name) / "cache")
+        self.target = Path(tmp.name) / "copy.db"
         self.calls = []
 
     def decode(self, page, number):
@@ -29,8 +29,9 @@ class ResidentTests(unittest.TestCase):
         return page
 
     def read(self):
-        conn = self.cache.read(self.path, self.decode, str)
-        return [row[0] for row in conn.execute("SELECT n FROM demo ORDER BY n")]
+        self.cache.update(self.path, self.target, self.decode)
+        with closing(readonly(self.target)) as conn:
+            return [row[0] for row in conn.execute("SELECT n FROM demo ORDER BY n")]
 
     def test_cold_warm_append_reset(self):
         self.assertEqual(self.read(), [])
@@ -48,8 +49,8 @@ class ResidentTests(unittest.TestCase):
         self.writer.execute("INSERT INTO demo VALUES (3)")
         self.assertEqual(self.read(), [1, 2, 3])
         self.assertIn(1, self.calls)
-        with self.assertRaises(sqlite3.OperationalError):
-            self.cache.entries[self.path].conn.execute("DELETE FROM demo")
+        with closing(readonly(self.target)) as conn, self.assertRaises(sqlite3.OperationalError):
+            conn.execute("DELETE FROM demo")
 
     def test_batch_pins_lease_until_next_request(self):
         rel = "message/message_0.db"
@@ -57,17 +58,39 @@ class ResidentTests(unittest.TestCase):
                              _db_files=[(rel, str(self.path), 0)], _db_path=lambda _: self.path)
         upstream = SimpleNamespace(_decrypt_page=lambda _, page, n: self.decode(page, n),
                                    _sqlite_text_factory=str)
-        self.cache.bind(db, upstream)
-        with closing(db._open(rel)) as first:
-            self.assertEqual(db._shard_label(first), "message__message_0.db")
-        self.writer.execute("INSERT INTO demo VALUES (4)")
+        db._message_dbs = lambda: [rel]
+        self.cache.refresh(db, upstream)
         sql = "SELECT COUNT(*) FROM demo"
-        self.assertEqual(db._open(rel).execute(sql).fetchone()[0], 0)
-        self.cache.bind(db, upstream)
-        self.assertEqual(db._open(rel).execute(sql).fetchone()[0], 1)
+        with self.cache.bind(db, upstream):
+            with closing(db._open(rel)) as first:
+                self.assertTrue(first.execute("PRAGMA database_list").fetchone()[2].endswith("message__message_0.db"))
+            self.writer.execute("INSERT INTO demo VALUES (4)")
+            self.assertEqual(db._open(rel).execute(sql).fetchone()[0], 0)
+            self.assertFalse(self.cache.lock.acquire(blocking=False))
+        self.cache.refresh(db, upstream)
+        with self.cache.bind(db, upstream):
+            self.assertEqual(db._open(rel).execute(sql).fetchone()[0], 1)
         db.account_dir = "other"
-        self.cache.bind(db, upstream)
-        self.assertFalse(self.cache.entries)
+        with self.assertRaises(ValueError), self.cache.bind(db, upstream):
+            pass
+
+    def test_restart_reuse_and_failed_publish(self):
+        self.writer.execute("INSERT INTO demo VALUES (1)")
+        self.assertEqual(self.read(), [1])
+        self.cache = Mirrors(self.cache.root)
+        self.calls.clear()
+        self.assertEqual(self.read(), [1])
+        self.assertEqual(self.calls, [])
+        self.writer.execute("INSERT INTO demo VALUES (2)")
+        with self.assertRaises(RuntimeError):
+            self.cache.update(self.path, self.target, lambda *_: self.fail_decode())
+        with closing(readonly(self.target)) as conn:
+            self.assertEqual(conn.execute("SELECT n FROM demo").fetchall(), [(1,)])
+        self.assertFalse(self.target.with_suffix(".tmp").exists())
+        self.assertEqual(self.read(), [1, 2])
+
+    def fail_decode(self):
+        raise RuntimeError("synthetic")
 
     def test_truncated_corrupt_and_uncommitted_frames(self):
         self.writer.execute("INSERT INTO demo VALUES (7)")

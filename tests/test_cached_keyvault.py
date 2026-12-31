@@ -131,8 +131,8 @@ class CacheBackendTests(unittest.TestCase):
             with self.assertRaisesRegex(cached.CachedError, "does_not_match"):
                 cached._prepare(self.module)
 
-    def test_worker_uses_memory(self):
-        with patch.object(cached, "_verified_upstream", return_value=self.module):
+    def test_worker_reads_published_mirrors(self):
+        with patch.object(cached, "_verified_upstream", return_value=self.module), patch.object(cached, "_mirrors"):
             with cached.open_cached_reader() as reader:
                 self.assertEqual(reader.db.workdir, os.devnull)
                 self.assertEqual(reader.db.keys_file, os.devnull)

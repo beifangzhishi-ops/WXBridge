@@ -42,9 +42,9 @@ A node serializes Readers with a 10-second queue deadline and a 90-second
 execution deadline inside the 105-second client timeout. The API launches one resident
 `wxbridge.local_ops --serve` worker at normal CPU and I/O priority and
 communicates over private stdin/stdout pipes. Timeout or pipe loss retires
-the worker. The next query starts a new process.
+the worker. The API starts the worker automatically and checks for exit each server cycle.
 
-Use Python 3.11+ with SQLite deserialize support, cryptography and zstandard
+Use Python 3.11+ with SQLite, cryptography and zstandard
 for the Reader. On 6v the API launches `.vendor/replica-venv/Scripts/pythonw.exe`
 (Python 3.13). On noha the Reader uses the API's `.venv` interpreter.
 Restart the API after updating Reader code.

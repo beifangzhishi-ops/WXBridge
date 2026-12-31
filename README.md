@@ -13,7 +13,13 @@ messages or automate the WeChat UI.
 - **noha:** the same Python HTTP API and local Reader; **no EXE required**.
 - The EXE queries both nodes in parallel by default. Use `--node 6v` or
   `--node noha` before the command to contact just one machine.
-- Each API starts a resident Reader on its first request. SQLite images stay in memory on that node. Each request checks the main file and WAL of every accessed shard. The Reader applies new committed pages, reuses unchanged images and rebuilds affected shards on replacement, checkpoint or WAL reset.
+- At startup each API launches a background worker. It builds read-only
+  SQLite mirrors in `%LOCALAPPDATA%\WXBridge\mirrors` under the local user
+  profile. The files contain plaintext chat data. Keep this folder local.
+- Windows change notifications trigger refreshes with a five-second polling
+  fallback. The worker applies committed WAL pages to a staging copy and
+  rebuilds a shard when its source changes or its WAL resets. It validates
+  the new file before publishing. Queries use the last published copies.
 - The API's Reader subprocess and the Reader's pinned-source Git checks all
   use Windows `CREATE_NO_WINDOW`, so a query does not pop up transient CMD
   windows even though its subprocess output and exit status remain captured.
@@ -59,8 +65,7 @@ can read directly in the reported environment. Nothing is copied or streamed.
 ```
 
 Repeat `--chat` up to 10 times in one command. Each node uses one Reader and
-uses the first validated copy of each shard throughout the batch. The next
-request reads fresh data. Filters, offset and limit apply
+uses the first validated copy of each shard throughout the batch. Updates become visible after publication. Filters, offset and limit apply
 to each conversation. With multiple chats, each node returns an ordered
 `conversations` list with the original `query` and its messages or lookup
 error, plus an `errors` count. A lookup failure sets exit 4 and preserves
@@ -68,7 +73,7 @@ successful results. With one chat the node returns `messages` directly.
 
 Each node runs one Reader at a time. A request waits up to 10 seconds for
 the slot, then returns `local_reader_busy`. Retry after the active request
-finishes. A 90-second timeout discards the Reader and its images. The next query starts a fresh Reader. `remote_access_denied` indicates local access
+finishes. After a 90-second timeout the API restarts the worker and reuses matching disk mirrors. `remote_access_denied` indicates local access
 restrictions on the connection.
 
 ## Machine selection
@@ -94,7 +99,7 @@ error on stderr. Queries use local databases even when WeChat is closed.
 ## Reader and source safety
 
 Every request uses local encrypted WeChat databases and previously provisioned
-DPAPI-protected keys. SQLite runs in memory with memory-backed temporary tables. Missing keys cause an explicit error, never a silent key
+DPAPI-protected keys. Queries open the local mirrors read-only. Missing keys cause an explicit error, never a silent key
 extraction. Searches and file listing examine capped recent windows and do
 not claim full-history coverage. Pinned upstream `db.py`, `media.py` and
 `moment.py` remain unmodified.

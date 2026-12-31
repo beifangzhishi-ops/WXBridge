@@ -26,6 +26,13 @@ class TestRemoteApi(unittest.TestCase):
                 with self.assertRaises(OSError):
                     sock.bind(("127.0.0.1", port))
 
+    def test_background_worker_starts_without_a_query(self):
+        with patch.object(api, "_worker") as worker:
+            worker.process = None
+            ExclusiveHTTPServer.service_actions(None)
+            worker.start.assert_called_once()
+            worker.request.assert_not_called()
+
     def test_only_read_commands(self):
         for name in ("chats", "messages", "files", "moments"):
             self.assertTrue(valid_query_args([name, "--limit", "2"]))

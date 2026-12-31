@@ -6,7 +6,7 @@ containing *already decrypted, self-contained SQLite copies* of selected
 WeChat database files. It uses the **original, pinned** `wechatauto-replica`
 `WeChatDB.get_sessions()` / `get_messages()` methods without running its constructor.
 
-This feature is intended for users who already have an authorized, plaintext database export. WXBridge **does not produce decrypted copies**, derive encryption keys, scan WeChat process memory, or attempt to bypass previous security restrictions.
+The offline snapshot adapter reads an explicitly supplied plaintext export. The live API maintains its own per-user mirrors.
 
 ## Preparation (Windows)
 

@@ -193,6 +193,19 @@ class ExclusiveHTTPServer(ThreadingHTTPServer):
 
     allow_reuse_address = False
 
+    def service_actions(self):
+        # Warm the mirrors at API startup and recover an exited worker
+        # independently of incoming queries.
+        if _reader_slot.acquire(blocking=False):
+            try:
+                if _worker.process is None or _worker.process.poll() is not None:
+                    _worker.close()
+                    _worker.start()
+            except OSError:
+                pass
+            finally:
+                _reader_slot.release()
+
     def server_bind(self):
         if os.name == "nt":
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)

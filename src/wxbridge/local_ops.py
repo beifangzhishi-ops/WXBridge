@@ -12,7 +12,7 @@ import threading
 import sqlite3
 import sys
 
-from .cached import CachedError, open_cached_reader
+from .cached import CachedError, maintain, open_cached_reader
 from .commands import add_commands, _bounded, _limit, _offset
 from .extras import read_extra
 from .keyvault import KeyVaultError
@@ -192,6 +192,7 @@ def main(argv=None) -> int:
 
 def serve():
     normal_reader_io()
+    threading.Thread(target=maintain, daemon=True).start()
     requests = queue.Queue()
 
     def receive():
@@ -219,8 +220,5 @@ def serve():
         del data, output, errors, line
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] == ["--serve"]:
-        serve()
-    else:
-        raise SystemExit(main())
+if __name__ == "__main__" and sys.argv[1:] == ["--serve"]:
+    serve()

@@ -3,19 +3,20 @@
 The original upstream query methods are reused, but its live constructor and
 automatic key extraction are never called. Cached per-file keys are loaded
 from a Windows DPAPI vault and validated against encrypted DB page headers.
-The resident process holds SQLite images in memory.
+The background worker publishes per-user disk mirrors.
 """
 
 from __future__ import annotations
 
-from contextlib import contextmanager, redirect_stdout, redirect_stderr
-import io
+from contextlib import contextmanager
+import time
+from pathlib import Path
 import os
 from functools import lru_cache
 from types import MethodType
 
 from .keyvault import KeyVaultError, _fingerprint, unseal_keys
-from .resident import Images
+from .resident import Mirrors, watch
 from .replica import ReplicaReader
 from .snapshot import _load_upstream
 from .message_shards import message_shards
@@ -69,22 +70,38 @@ def _prepare(upstream):
     return obj
 
 
-_images = Images()
 _verified_upstream = lru_cache(maxsize=1)(_load_upstream)
+_mirrors = Mirrors(Path(os.environ.get("LOCALAPPDATA", Path.home())) / "WXBridge" / "mirrors")
+
+
+def maintain():
+    """Start immediately and retry after account, storage or checkpoint changes."""
+    while True:
+        try:
+            upstream = _verified_upstream()
+            db = _prepare(upstream)
+            _mirrors.refresh(db, upstream)
+            for _ in watch(Path(db.account_dir) / "db_storage"):
+                current = _prepare(upstream)
+                _mirrors.refresh(current, upstream)
+                if current.account_dir != db.account_dir:
+                    break
+        except Exception as exc:
+            with _mirrors.lock:
+                _mirrors.error = type(exc).__name__
+                _mirrors.ready.set()
+        time.sleep(5)
 
 
 @contextmanager
 def open_cached_reader():
-    """Validate account and inventory per request. Reuse only the native images."""
+    """Pin published files for one read. Only the writer decrypts pages."""
     try:
-        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-            upstream = _verified_upstream()
-            db = _prepare(upstream)
-            _images.bind(db, upstream)
-        yield ReplicaReader(db)
+        upstream = _verified_upstream()
+        db = _prepare(upstream)
+        with _mirrors.bind(db, upstream):
+            yield ReplicaReader(db)
     except (KeyVaultError, CachedError):
-        _images.clear()
         raise
     except Exception as exc:
-        _images.clear()
         raise CachedError("cached_read_" + type(exc).__name__) from None

@@ -4,7 +4,7 @@
 
 - Standalone Windows, local-first, strictly read-only WeChat CLI for use by CCM/Codex in their current workspaces; no separate MCP service is required.
 - Main executable: `WXBridge.exe` with adjacent `_wxbridge_runtime/` directory. Each API uses its own Windows-user DPAPI key cache and pinned upstream `wechatauto-replica` read-only database/media/Moments implementations. These pinned upstream files are not edited.
-- Each resident Reader holds SQLite images in memory and refreshes committed WAL changes on demand.
+- Each node refreshes local disk mirrors from committed WAL changes in the background.
 - No sending, forwarding, contact edits, Moments actions, GUI automation, network attachment fetching or WeChat state mutations. Local chat contents, keys and personal paths must not enter source control.
 
 ## Working features
