@@ -41,7 +41,8 @@ Protocol 4 accepts repeated `--chat` arguments for one `messages` batch.
 A node serializes Readers with a 10-second queue deadline and a 90-second
 execution deadline inside the 105-second client timeout. The API owns each
 worker directory and removes it after the process exits. The API starts
-each Reader at normal process priority under the user-scoped supervisor.
+each Reader at normal CPU priority. Each Windows Reader requests normal
+I/O priority for its own database work under the user-scoped supervisor.
 
 The API spawns `python -m wxbridge.local_ops` for each authorized query.
 `local_ops` is an internal API worker, **not a second public CLI**. The

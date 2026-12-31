@@ -18,6 +18,7 @@ from .cached import CachedError, open_cached_reader, pin_batch_copies
 from .commands import add_commands, _bounded, _limit, _offset
 from .extras import read_extra
 from .keyvault import KeyVaultError
+from .process import normal_reader_io
 
 
 EXTRA_COMMANDS = (
@@ -172,6 +173,7 @@ def execute(args) -> dict:
 
 def main(argv=None) -> int:
     args = parser().parse_args(argv)
+    normal_reader_io()
     try:
         result = execute(args)
         print(json.dumps(result, ensure_ascii=True, separators=(",", ":")))

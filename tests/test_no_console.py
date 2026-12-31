@@ -10,6 +10,16 @@ from wxbridge.process import NO_CONSOLE_FLAGS
 
 
 class NoConsoleTests(unittest.TestCase):
+    @unittest.skipUnless(hasattr(subprocess, "CREATE_NO_WINDOW"), "Windows I/O priority")
+    def test_reader_resets_only_its_own_io_priority(self):
+        from wxbridge.process import normal_reader_io
+        import ctypes
+        with patch("ctypes.WinDLL") as dll:
+            normal_reader_io()
+        handle, info_class, value, size = dll.return_value.NtSetInformationProcess.call_args.args
+        self.assertEqual(handle.value, ctypes.c_void_p(-1).value)
+        self.assertEqual((info_class, value._obj.value, size), (33, 2, 4))
+
     def assert_hidden_calls(self, run, count, priority=0):
         self.assertEqual(run.call_count, count)
         for call in run.call_args_list:
