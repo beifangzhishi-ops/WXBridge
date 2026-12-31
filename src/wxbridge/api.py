@@ -15,7 +15,9 @@ import os
 import socket
 import subprocess
 import sys
+import threading
 
+from .cached import CachedError, _temporary_reader_dir
 from .remote import API_VERSION
 from .runtime import app_root
 from .process import NO_CONSOLE_FLAGS
@@ -29,6 +31,8 @@ ALLOWED_COMMANDS = frozenset((
 ))
 MAX_BODY = 8 * 1024
 READER_TIMEOUT_SECONDS = 90
+QUEUE_TIMEOUT_SECONDS = 10
+_reader_slot = threading.Lock()
 
 
 def valid_query_args(value: object) -> bool:
@@ -40,12 +44,26 @@ def valid_query_args(value: object) -> bool:
 
 def run_query(argv: list[str]) -> tuple[int, object]:
     """Run the local-only cached-key Reader on the machine holding the DB."""
+    if not _reader_slot.acquire(timeout=QUEUE_TIMEOUT_SECONDS):
+        return 4, {"error": "local_reader_busy"}
+    try:
+        # The worker creates its own scratch under cwd. The parent outlives
+        # subprocess.run's kill-and-wait on timeout and owns the outer directory.
+        with _temporary_reader_dir() as workdir:
+            return _run_worker(argv, workdir)
+    except (OSError, CachedError):
+        return 4, {"error": "local_scratch_failed"}
+    finally:
+        _reader_slot.release()
+
+
+def _run_worker(argv: list[str], workdir: str) -> tuple[int, object]:
     env = os.environ.copy()
     env["PYTHONPATH"] = str(app_root() / "src")
     try:
         completed = subprocess.run(
             [sys.executable, "-m", "wxbridge.local_ops", *argv],
-            cwd=str(app_root()), env=env, capture_output=True, text=True,
+            cwd=workdir, env=env, capture_output=True, text=True,
             encoding="utf-8", errors="replace", timeout=READER_TIMEOUT_SECONDS,
             creationflags=NO_CONSOLE_FLAGS,
         )

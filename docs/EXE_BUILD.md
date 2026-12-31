@@ -62,7 +62,7 @@ The first invocation prints help and exits successfully without querying
 WeChat. The second returns separate `results.6v` and `results.noha`
 entries with data or errors. For an explicit source, insert
 `--node 6v` or `--node noha` before `chats`. Verify PE subsystem value
-`2` and API protocol `3` on both hosts.
+`2` and API protocol `4` on both hosts.
 
 See `docs/REMOTE_API.md` for authenticated node setup and supervisor
 deployment.

@@ -121,8 +121,23 @@ def _dispatch(reader, args):
         return {"source": "wechat-local-db", "count": len(matches),
                 "chats": list(matches.values()), "coverage": "recent_sessions_and_contact_lookup"}
     if command == "messages":
-        return reader.messages(chat=_resolve_chat(reader, args.chat), limit=args.limit,
-                               offset=args.offset, keyword=args.keyword, end=args.before)
+        def read(chat):
+            return reader.messages(chat=_resolve_chat(reader, chat), limit=args.limit,
+                                   offset=args.offset, keyword=args.keyword, end=args.before)
+
+        if len(args.chat) == 1:
+            return read(args.chat[0])
+        if len(args.chat) > 10:
+            raise QueryError("too_many_chats")
+        conversations = []
+        for chat in args.chat:
+            try:
+                item = read(chat)
+            except QueryError as exc:
+                item = {"error": str(exc)}
+            conversations.append({"query": chat, **item})
+        failures = sum("error" in item for item in conversations)
+        return {"conversations": conversations, "errors": failures}
     if command == "files":
         args.chat = _resolve_chat(reader, args.chat)
         args.message_id = args.id

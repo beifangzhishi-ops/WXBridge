@@ -76,6 +76,17 @@ class LocalOpsTests(unittest.TestCase):
         self.assertNotIn("--node", local_ops.parser().format_help())
         self.assertNotIn("--account", local_ops.parser().format_help())
 
+    def test_batch_uses_one_reader_and_keeps_lookup_errors_in_order(self):
+        reader, result = self.run_worker("messages", "--chat", "wxid_a",
+                                         "--chat", "missing", "--chat", "wxid_b")
+        self.assertEqual(reader.messages.call_count, 2)
+        self.assertEqual(result["errors"], 1)
+        self.assertEqual([x["query"] for x in result["conversations"]],
+                         ["wxid_a", "missing", "wxid_b"])
+        self.assertIn("error", result["conversations"][1])
+        with self.assertRaisesRegex(local_ops.QueryError, "too_many_chats"):
+            self.run_worker("messages", *(["--chat", "wxid_a"] * 11))
+
 
 if __name__ == "__main__":
     unittest.main()

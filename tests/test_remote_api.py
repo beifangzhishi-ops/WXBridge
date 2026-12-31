@@ -3,6 +3,9 @@
 import io
 import socket
 import json
+from pathlib import Path
+import subprocess
+from wxbridge import api
 import unittest
 from urllib import error as urlerror
 from unittest.mock import patch
@@ -110,6 +113,7 @@ class TestRemoteApi(unittest.TestCase):
             (TimeoutError("timed out"), "remote_timeout"),
             (urlerror.URLError(socket.timeout("timed out")), "remote_timeout"),
             (urlerror.URLError(ConnectionRefusedError("refused")), "remote_unreachable"),
+            (urlerror.URLError(PermissionError("denied")), "remote_access_denied"),
             (ConnectionResetError("reset"), "remote_unreachable"),
         )
         with patch("wxbridge.remote._private_config",
@@ -124,11 +128,24 @@ class TestRemoteApi(unittest.TestCase):
                         opener.reset_mock()
 
     def test_local_reader_deadline_is_not_a_connection_failure(self):
-        import subprocess
-        with patch("wxbridge.api.subprocess.run",
-                   side_effect=subprocess.TimeoutExpired("fictional-worker", 90)):
+        paths = []
+        def timeout(*args, **kwargs):
+            path = Path(kwargs["cwd"])
+            paths.append(path)
+            (path / "child").mkdir()
+            (path / "child" / "scratch.db").write_bytes(b"synthetic")
+            raise subprocess.TimeoutExpired("fictional-worker", 90)
+        with patch("wxbridge.api.subprocess.run", side_effect=timeout):
             code, result = run_query(["messages", "--chat", "fictional", "--limit", "5"])
         self.assertEqual((code, result), (4, {"error": "local_reader_timeout"}))
+        self.assertFalse(paths[0].exists())
+        self.assertFalse(api._reader_slot.locked())
+
+    def test_contention_does_not_start_another_worker(self):
+        self.assertLess(api.QUEUE_TIMEOUT_SECONDS + READER_TIMEOUT_SECONDS, QUERY_TIMEOUT_SECONDS)
+        with api._reader_slot, patch.object(api, "QUEUE_TIMEOUT_SECONDS", 0), patch.object(api, "_run_worker") as worker:
+            self.assertEqual(run_query(["chats"]), (4, {"error": "local_reader_busy"}))
+            worker.assert_not_called()
 
     def test_local_reader_start_failure_is_separate(self):
         with patch("wxbridge.api.subprocess.run", side_effect=OSError("synthetic")):

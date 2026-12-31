@@ -55,6 +55,25 @@ File listing returns message IDs and attachment metadata; selecting an ID
 returns a locally verified path for an **already-downloaded** file, which CCM
 can read directly in the reported environment. Nothing is copied or streamed.
 
+## Read several conversations
+
+```powershell
+& "C:\Users\Songjx\Documents\ChatGPT\WXBridge\WXBridge.exe" messages --chat "Alice" --chat "Bob" --limit 15 | Out-String
+```
+
+Repeat `--chat` up to 10 times in one command. Each node uses one Reader and
+reuses validated copies of unchanged shards. Filters, offset and limit apply
+to each conversation. With multiple chats, each node returns an ordered
+`conversations` list with the original `query` and its messages or lookup
+error, plus an `errors` count. A lookup failure sets exit 4 and preserves
+successful results. With one chat the node returns `messages` directly.
+
+Each node runs one Reader at a time. A request waits up to 10 seconds for
+the slot, then returns `local_reader_busy`. Retry after the active request
+finishes. The API removes the worker directory after success, failure or
+the 90-second worker timeout. `remote_access_denied` indicates local access
+restrictions on the connection.
+
 ## Machine selection
 
 6v uses the ignored `.state/nodes.json` and `.state/peers/*.token` API

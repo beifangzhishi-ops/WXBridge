@@ -15,7 +15,7 @@ class RemoteError(ValueError):
     """A sanitized remote transport or protocol failure."""
 
 
-API_VERSION = 3
+API_VERSION = 4
 # A local Reader may legitimately need up to 90 seconds to decrypt and query
 # its scratch databases. The HTTP client must outlive that server-side limit.
 QUERY_TIMEOUT_SECONDS = 105
@@ -26,6 +26,8 @@ def _transport_error(exc: OSError) -> RemoteError:
     cause = exc.reason if isinstance(exc, error.URLError) else exc
     if isinstance(cause, (TimeoutError, socket.timeout)):
         return RemoteError("remote_timeout")
+    if isinstance(cause, PermissionError) or getattr(cause, "winerror", None) == 10013:
+        return RemoteError("remote_access_denied")
     return RemoteError("remote_unreachable")
 
 

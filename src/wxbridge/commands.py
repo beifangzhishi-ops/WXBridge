@@ -35,7 +35,8 @@ def add_commands(commands):
     chats.add_argument("--limit", type=_limit, default=20)
     chats.add_argument("--stored", action="store_true", help="Historical message DB index, not recent order")
     messages = commands.add_parser("messages", help="Read recent messages; search or paginate")
-    messages.add_argument("--chat", required=True, type=_bounded)
+    messages.add_argument("--chat", required=True, type=_bounded, action="append",
+                          help="Repeat for up to 10 conversations in one read")
     messages.add_argument("--keyword", type=_bounded)
     messages.add_argument("--limit", type=_limit, default=30)
     messages.add_argument("--offset", type=_offset, default=0)

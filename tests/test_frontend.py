@@ -10,6 +10,19 @@ from wxbridge import frontend
 
 
 class FrontendTests(unittest.TestCase):
+    def test_batch_partial_and_idna_preload(self):
+        response = {"conversations": [{"count": 0}, {"error": "ambiguous_chat"}], "errors": 1}
+        command = ["messages", "--chat", "one", "--chat", "two"]
+        with patch.object(frontend.codecs, "lookup") as codec:
+            def read(argv, *, node):
+                codec.assert_any_call("idna")
+                self.assertEqual(argv, command)
+                return 0, response
+            with patch.object(frontend, "query_remote", side_effect=read):
+                code, result = self.run_cli(*command)
+                self.assertEqual((code, result["status"]), (4, "partial"))
+                self.assertEqual(self.run_cli("--node", "6v", *command)[0], 4)
+
     def run_cli(self, *argv):
         out = io.StringIO()
         with redirect_stdout(out), redirect_stderr(out):

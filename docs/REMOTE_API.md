@@ -31,11 +31,18 @@ plaintext databases or private chat data across machines.
 - Authenticated `POST /query`: JSON `{"args":["chats","--limit","20"]}`;
   only allowlisted, bounded read commands are accepted and locally executed.
 
-Clients supply `X-WXBridge-Token` and `X-WXBridge-Protocol: 3` for
+Clients supply `X-WXBridge-Token` and `X-WXBridge-Protocol: 4` for
 `POST /query`. The EXE sends one complete command per selected machine.
 The local worker opens one Reader for name resolution, data lookup and
 the returned `account_id`. Each node uses its own single cached account.
 Even for 6v, the EXE uses HTTP, never direct database access.
+
+Protocol 4 accepts repeated `--chat` arguments for one `messages` batch.
+A node serializes Readers with a 10-second queue deadline and a 90-second
+execution deadline inside the 105-second client timeout. The API owns each
+worker directory and removes it after the process exits. The installer
+registers task priority 4 for normal scheduling. Reinstall the task on both
+hosts when updating its settings.
 
 The API spawns `python -m wxbridge.local_ops` for each authorized query.
 `local_ops` is an internal API worker, **not a second public CLI**. The
