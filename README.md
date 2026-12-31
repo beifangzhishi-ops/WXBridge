@@ -18,8 +18,8 @@ messages or automate the WeChat UI.
   profile. The files contain plaintext chat data. Keep this folder local.
 - Windows change notifications trigger refreshes with a five-second polling
   fallback. The worker patches changed pages between requests and rolls
-  them back if validation fails. Initial builds, shrinking databases and
-  updates over 1024 pages use a separate validated file. Each request
+  them back if size or schema checks fail. Initial builds, shrinking databases
+  and updates over 1024 pages use a separate file with SQLite quick_check. Each request
   shares one read-only connection per shard across its lookups.
 - The API's Reader subprocess and the Reader's pinned-source Git checks all
   use Windows `CREATE_NO_WINDOW`, so a query does not pop up transient CMD

@@ -93,8 +93,16 @@ def finish(out, count):
     os.fsync(out.fileno())
 
 
-def validate(path):
+def validate(path, expected_pages=None):
     with closing(readonly(path)) as check:
+        if expected_pages is not None:
+            # The WAL checksum covers each committed frame. Keep the writer
+            # lock short by checking the resulting size and schema here.
+            if (path.stat().st_size != expected_pages * PAGE or
+                    check.execute("PRAGMA page_count").fetchone()[0] != expected_pages):
+                raise ValueError("invalid_image_size")
+            check.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            return
         if check.execute("PRAGMA quick_check(1)").fetchall() != [("ok",)]:
             raise ValueError("invalid_image")
 
@@ -110,7 +118,7 @@ def patch_file(path, patch, count):
                 out.seek(offset)
                 out.write(data)
             finish(out, count)
-            validate(path)
+            validate(path, count)
         except BaseException:
             for offset, data in undo.items():
                 out.seek(offset)
