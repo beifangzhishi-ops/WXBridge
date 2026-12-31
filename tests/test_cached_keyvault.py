@@ -80,6 +80,9 @@ class ForbiddenConstructor:
     def get_sessions(self, limit=20):
         return [{"username": "filehelper", "unread": 0, "last_time": 1760000000}]
 
+    def nickname_map(self, refresh=False):
+        return {"filehelper": "Fictional Helper"}
+
     def get_nickname(self, username):
         return "Fictional Helper"
 

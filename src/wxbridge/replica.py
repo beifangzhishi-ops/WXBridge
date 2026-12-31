@@ -81,10 +81,11 @@ class ReplicaReader:
     def sessions(self, *, limit: int, keyword: str | None = None) -> dict:
         if not 1 <= limit <= 100:
             raise ValueError("limit outside supported range")
-        # Account for local filtering without unbounded contact scans.
         raw = self.db.get_sessions(limit=MAX_SCAN if keyword else limit)
         if not isinstance(raw, list):
             raise ValueError("Unexpected upstream sessions response")
+        # Resolve the whole candidate set with one contact scan.
+        names = self.db.nickname_map(refresh=True) if keyword and raw else None
         output = []
         for item in raw:
             if not isinstance(item, dict):
@@ -92,9 +93,7 @@ class ReplicaReader:
             username = item.get("username")
             if not isinstance(username, str) or not username:
                 continue
-            # get_nickname only queries upstream contact data; it does not
-            # operate the desktop. Do not make extra calls for empty names.
-            name = self.db.get_nickname(username)
+            name = names.get(username, username) if names is not None else self.db.get_nickname(username)
             name = name if isinstance(name, str) else username
             if keyword and keyword.casefold() not in (name + " " + username).casefold():
                 continue

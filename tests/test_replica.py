@@ -46,6 +46,10 @@ class FakeDB:
             {"username": "wxid_direct", "unread": 0, "last_time": 1750000000},
         ][:limit]
 
+    def nickname_map(self, refresh=False):
+        self.calls.append(("nickname_map", refresh))
+        return {"group@chatroom": "Study group", "wxid_direct": "Friend"}
+
     def get_nickname(self, user):
         self.calls.append(("nickname", user))
         return {"group@chatroom": "Study group", "wxid_direct": "Friend"}[user]
@@ -73,6 +77,7 @@ class ReplicaReaderTests(unittest.TestCase):
     def test_sessions_are_normalized_and_filtered(self):
         db = FakeDB()
         result = ReplicaReader(db).sessions(limit=5, keyword="study")
+        self.assertEqual(db.calls[1:], [("nickname_map", True)])
         self.assertEqual(result["count"], 1)
         self.assertEqual(result["sessions"][0]["type"], "group")
         self.assertEqual(result["sessions"][0]["name"], "Study group")
